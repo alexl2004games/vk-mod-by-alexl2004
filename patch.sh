@@ -61,6 +61,7 @@ DL_OBJ="$WORK_DIR/VKMusicDownloader.o"
   -c \
   "$ROOT_DIR/tweak/MusicDownloadManager.swift" \
   "$ROOT_DIR/tweak/VKMusicDownloader.swift" \
+  "$ROOT_DIR/tweak/YandexMusicAutomator.swift" \
   -o "$DL_OBJ"
 
 echo "==> Компиляция VKStealthTweak.dylib (arm64, iOS 15.0+)..."
