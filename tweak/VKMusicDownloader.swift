@@ -2,6 +2,107 @@ import AVFoundation
 import Foundation
 import UIKit
 
+@objc(VKSTLogger)
+public final class VKSTLogger: NSObject {
+    private static let prefKey = "vkst_diag_logging_enabled"
+    private static let lock = NSLock()
+    private static let maxEntries = 2000
+    private static var cachedEnabled: Bool = UserDefaults.standard.bool(forKey: prefKey)
+    private static var entries: [String] = []
+    private static let timeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "HH:mm:ss.SSS"
+        return f
+    }()
+    private static let headerFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss Z"
+        return f
+    }()
+
+    @objc public static func isEnabled() -> Bool {
+        lock.lock()
+        let val = cachedEnabled
+        lock.unlock()
+        return val
+    }
+
+    @objc public static func setEnabled(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: prefKey)
+        lock.lock()
+        let changed = (cachedEnabled != enabled)
+        cachedEnabled = enabled
+        if enabled && changed {
+            let ts = timeFormatter.string(from: Date())
+            entries.append("[\(ts)] [LOGGER] Запись диагностических логов включена")
+            if entries.count > maxEntries {
+                entries.removeFirst(entries.count - maxEntries)
+            }
+        }
+        lock.unlock()
+    }
+
+    @objc(logCategory:message:)
+    public static func log(_ category: String, _ message: String) {
+        lock.lock()
+        guard cachedEnabled else {
+            lock.unlock()
+            return
+        }
+        let ts = timeFormatter.string(from: Date())
+        let line = "[\(ts)] [\(category)] \(message)"
+        entries.append(line)
+        if entries.count > maxEntries {
+            entries.removeFirst(entries.count - maxEntries)
+        }
+        lock.unlock()
+    }
+
+    @objc public static func entryCount() -> Int {
+        lock.lock()
+        let count = entries.count
+        lock.unlock()
+        return count
+    }
+
+    @objc public static func clear() {
+        lock.lock()
+        entries.removeAll(keepingCapacity: false)
+        lock.unlock()
+    }
+
+    @objc public static func formattedLogText() -> String {
+        lock.lock()
+        let enabled = cachedEnabled
+        let snapshot = entries
+        lock.unlock()
+
+        let info = Bundle.main.infoDictionary ?? [:]
+        let shortVer = (info["CFBundleShortVersionString"] as? String) ?? "?"
+        let buildVer = (info["CFBundleVersion"] as? String) ?? "?"
+        let bundleId = Bundle.main.bundleIdentifier ?? "?"
+        let iosVer = ProcessInfo.processInfo.operatingSystemVersionString
+        let nowStr = headerFormatter.string(from: Date())
+
+        var header = """
+        VK Mod by alexl2004 v1.1 — Diagnostic Log
+        Time: \(nowStr)
+        iOS: \(iosVer)
+        VK: \(shortVer) (\(buildVer)) | Bundle: \(bundleId)
+        Logger: \(enabled ? "ON" : "OFF") | Entries: \(snapshot.count)
+        ========================================
+        """
+        if snapshot.isEmpty {
+            header += "\n(Записей пока нет)"
+        } else {
+            header += "\n" + snapshot.joined(separator: "\n")
+        }
+        return header
+    }
+}
+
 struct DownloadedAlbumFolder: Identifiable, Equatable {
     let id: String
     let name: String
@@ -55,6 +156,7 @@ final class BackgroundTransferKeeper {
 
     func begin() {
         activeCount += 1
+        VKSTLogger.log("BG", "begin() activeCount=\(activeCount)")
         guard activeCount == 1 else { return }
         startBackgroundTask()
         startSilentAudioSession()
@@ -63,6 +165,7 @@ final class BackgroundTransferKeeper {
     func end() {
         guard activeCount > 0 else { return }
         activeCount -= 1
+        VKSTLogger.log("BG", "end() activeCount=\(activeCount)")
         guard activeCount == 0 else { return }
         stopSilentAudioSession()
         endBackgroundTask()
@@ -71,10 +174,12 @@ final class BackgroundTransferKeeper {
     private func startBackgroundTask() {
         guard bgTaskId == .invalid else { return }
         bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "vkst_music_transfer") { [weak self] in
+            VKSTLogger.log("BG", "beginBackgroundTask expired by iOS")
             Task { @MainActor in
                 self?.endBackgroundTask()
             }
         }
+        VKSTLogger.log("BG", "bgTask started id=\(bgTaskId.rawValue)")
     }
 
     private func endBackgroundTask() {
@@ -82,6 +187,7 @@ final class BackgroundTransferKeeper {
         let id = bgTaskId
         bgTaskId = .invalid
         UIApplication.shared.endBackgroundTask(id)
+        VKSTLogger.log("BG", "bgTask ended id=\(id.rawValue)")
     }
 
     private func startSilentAudioSession() {
@@ -93,10 +199,12 @@ final class BackgroundTransferKeeper {
             player.numberOfLoops = -1
             player.volume = 0.0
             player.prepareToPlay()
-            player.play()
+            let ok = player.play()
             silentPlayer = player
+            VKSTLogger.log("BG", "silentAudio started play=\(ok)")
         } catch {
             silentPlayer = nil
+            VKSTLogger.log("BG", "silentAudio error: \(error.localizedDescription)")
         }
     }
 

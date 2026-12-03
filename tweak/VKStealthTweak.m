@@ -5,6 +5,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import "VKMusicMenu.h"
+#import "VKMusicDownloader.h"
 
 static NSString *const kPrefAntiRead        = @"vkst_anti_read_enabled";
 static NSString *const kPrefAntiTyping      = @"vkst_anti_typing_enabled";
@@ -1027,6 +1028,107 @@ static void VKSTDiscoverTabControllerIfNeeded(void) {
     }
 }
 
+#pragma mark - Diagnostic Logs Screen
+
+@interface VKSTLogsViewController : UIViewController
+@property (nonatomic, strong) UITextView *textView;
+@end
+
+@implementation VKSTLogsViewController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"Диагностические логи";
+    self.view.backgroundColor = [UIColor systemBackgroundColor];
+
+    UIBarButtonItem *copyBtn = [[UIBarButtonItem alloc] initWithTitle:@"Копировать"
+                                                                style:UIBarButtonItemStyleDone
+                                                               target:self
+                                                               action:@selector(copyLogs:)];
+    UIBarButtonItem *shareBtn = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAction
+                                                                              target:self
+                                                                              action:@selector(shareLogs:)];
+    self.navigationItem.rightBarButtonItems = @[copyBtn, shareBtn];
+
+    UITextView *tv = [[UITextView alloc] init];
+    tv.editable = NO;
+    tv.selectable = YES;
+    tv.alwaysBounceVertical = YES;
+    tv.font = [UIFont monospacedSystemFontOfSize:11.5 weight:UIFontWeightRegular];
+    tv.textColor = [UIColor labelColor];
+    tv.backgroundColor = [UIColor secondarySystemBackgroundColor];
+    tv.textContainerInset = UIEdgeInsetsMake(12, 10, 16, 10);
+    tv.translatesAutoresizingMaskIntoConstraints = NO;
+    self.textView = tv;
+    [self.view addSubview:tv];
+
+    UIButton *refreshBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [refreshBtn setTitle:@"Обновить" forState:UIControlStateNormal];
+    refreshBtn.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+    [refreshBtn addTarget:self action:@selector(reloadLogs) forControlEvents:UIControlEventTouchUpInside];
+
+    UIButton *clearBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [clearBtn setTitle:@"Очистить" forState:UIControlStateNormal];
+    [clearBtn setTitleColor:[UIColor systemRedColor] forState:UIControlStateNormal];
+    clearBtn.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+    [clearBtn addTarget:self action:@selector(clearLogs) forControlEvents:UIControlEventTouchUpInside];
+
+    UIStackView *bar = [[UIStackView alloc] initWithArrangedSubviews:@[refreshBtn, clearBtn]];
+    bar.axis = UILayoutConstraintAxisHorizontal;
+    bar.distribution = UIStackViewDistributionFillEqually;
+    bar.spacing = 12;
+    bar.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:bar];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [tv.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
+        [tv.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [tv.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [tv.bottomAnchor constraintEqualToAnchor:bar.topAnchor constant:-8],
+        [bar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:16],
+        [bar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-16],
+        [bar.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-8],
+        [bar.heightAnchor constraintEqualToConstant:40]
+    ]];
+
+    [self reloadLogs];
+}
+
+- (void)reloadLogs {
+    NSString *text = [VKSTLogger formattedLogText];
+    self.textView.text = text;
+    if (text.length > 0) {
+        NSRange end = NSMakeRange(text.length - 1, 1);
+        [self.textView scrollRangeToVisible:end];
+    }
+}
+
+- (void)copyLogs:(UIBarButtonItem *)sender {
+    [UIPasteboard generalPasteboard].string = [VKSTLogger formattedLogText];
+    UIImpactFeedbackGenerator *h = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+    [h impactOccurred];
+    sender.title = @"Скопировано";
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        sender.title = @"Копировать";
+    });
+}
+
+- (void)shareLogs:(id)sender {
+    NSString *text = [VKSTLogger formattedLogText];
+    UIActivityViewController *avc = [[UIActivityViewController alloc] initWithActivityItems:@[text] applicationActivities:nil];
+    if (avc.popoverPresentationController && [sender isKindOfClass:[UIBarButtonItem class]]) {
+        avc.popoverPresentationController.barButtonItem = (UIBarButtonItem *)sender;
+    }
+    [self presentViewController:avc animated:YES completion:nil];
+}
+
+- (void)clearLogs {
+    [VKSTLogger clear];
+    [self reloadLogs];
+}
+
+@end
+
 #pragma mark - Mod Settings Screen
 
 @interface VKStealthSettingsViewController : UITableViewController
@@ -1052,6 +1154,11 @@ static void VKSTDiscoverTabControllerIfNeeded(void) {
     [self setupCreditsFooter];
 }
 
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self.tableView reloadData];
+}
+
 - (void)setupCreditsFooter {
     NSDictionary *info = [NSBundle mainBundle].infoDictionary;
     NSString *shortVer = info[@"CFBundleShortVersionString"] ?: @"1.0";
@@ -1059,7 +1166,7 @@ static void VKSTDiscoverTabControllerIfNeeded(void) {
 
     UIView *footer = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 96)];
     UILabel *verLbl = [[UILabel alloc] init];
-    verLbl.text = [NSString stringWithFormat:@"ВКонтакте %@ (%@)\nMod by alexl2004 v1.0", shortVer, buildVer];
+    verLbl.text = [NSString stringWithFormat:@"ВКонтакте %@ (%@)\nMod by alexl2004 v1.1", shortVer, buildVer];
     verLbl.font = [UIFont systemFontOfSize:13];
     verLbl.textColor = [UIColor secondaryLabelColor];
     verLbl.textAlignment = NSTextAlignmentCenter;
@@ -1095,7 +1202,7 @@ static void VKSTDiscoverTabControllerIfNeeded(void) {
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return 5;
+    return 6;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
@@ -1105,6 +1212,7 @@ static void VKSTDiscoverTabControllerIfNeeded(void) {
         case 2: return @"Приватность";
         case 3: return @"Нижняя панель";
         case 4: return @"Вкладка при запуске";
+        case 5: return @"Диагностика";
         default: return nil;
     }
 }
@@ -1116,6 +1224,7 @@ static void VKSTDiscoverTabControllerIfNeeded(void) {
         case 2: return @"Отключает отправку аналитики и трекеров. Реклама, баннеры и лишние виджеты в «Меню» отключены по умолчанию.";
         case 3: return @"Выключенные вкладки скрываются из нижней панели. Остаётся минимум две вкладки.";
         case 4: return @"Эта вкладка будет открываться сразу после запуска приложения. Настройки мода всегда открываются 5 быстрыми нажатиями на любую вкладку внизу.";
+        case 5: return @"По умолчанию выключено. Включите запись перед воспроизведением проблемы, затем скопируйте или откройте подробные логи.";
         default: return nil;
     }
 }
@@ -1127,6 +1236,7 @@ static void VKSTDiscoverTabControllerIfNeeded(void) {
         case 2: return 1;
         case 3: return MAX((NSInteger)gOriginalTabKeys.count, 1);
         case 4: return MAX((NSInteger)gOriginalTabKeys.count, 1);
+        case 5: return ([VKSTLogger entryCount] > 0) ? 3 : 2;
         default: return 0;
     }
 }
@@ -1195,6 +1305,26 @@ static void VKSTDiscoverTabControllerIfNeeded(void) {
             BOOL selected = (currentDef.length > 0) ? [currentDef isEqualToString:key] : (indexPath.row == 0);
             cell.accessoryType = selected ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
         }
+    } else if (indexPath.section == 5) {
+        if (indexPath.row == 0) {
+            cell.textLabel.text = @"Запись логов";
+            UISwitch *sw = [[UISwitch alloc] init];
+            sw.on = [VKSTLogger isEnabled];
+            [sw addTarget:self action:@selector(toggleDiagLogging:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = sw;
+        } else if (indexPath.row == 1) {
+            NSInteger count = [VKSTLogger entryCount];
+            cell.textLabel.text = @"Открыть логи";
+            cell.detailTextLabel.text = count > 0 ? [NSString stringWithFormat:@"%ld зап.", (long)count] : @"Пусто";
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        } else {
+            cell.textLabel.text = @"Скопировать все логи";
+            cell.textLabel.textColor = [UIColor systemBlueColor];
+            cell.imageView.image = [UIImage systemImageNamed:@"doc.on.doc"];
+            cell.imageView.tintColor = [UIColor systemBlueColor];
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        }
     }
     return cell;
 }
@@ -1218,7 +1348,34 @@ static void VKSTDiscoverTabControllerIfNeeded(void) {
             VKSTApplyTabBarPreferences(YES);
             [tableView reloadData];
         }
+    } else if (indexPath.section == 5) {
+        if (indexPath.row == 1) {
+            VKSTLogsViewController *logsVC = [[VKSTLogsViewController alloc] init];
+            if (self.navigationController) {
+                [self.navigationController pushViewController:logsVC animated:YES];
+            } else {
+                UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:logsVC];
+                nav.modalPresentationStyle = UIModalPresentationPageSheet;
+                [self presentViewController:nav animated:YES completion:nil];
+            }
+        } else if (indexPath.row == 2) {
+            [UIPasteboard generalPasteboard].string = [VKSTLogger formattedLogText];
+            UIImpactFeedbackGenerator *h = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+            [h impactOccurred];
+            UITableViewCell *cell = [tableView cellForRowAtIndexPath:indexPath];
+            if (cell) {
+                cell.textLabel.text = @"Скопировано в буфер";
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    cell.textLabel.text = @"Скопировать все логи";
+                });
+            }
+        }
     }
+}
+
+- (void)toggleDiagLogging:(UISwitch *)sender {
+    [VKSTLogger setEnabled:sender.isOn];
+    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:5] withRowAnimation:UITableViewRowAnimationAutomatic];
 }
 
 - (void)toggleReplaceMusicTab:(UISwitch *)sender {
@@ -1766,7 +1923,7 @@ static void VKSTShowWelcomeOrPostLoginIfNeeded(UIViewController *host) {
         showing = YES;
         [ud setBool:YES forKey:kPrefWelcomeShown];
         [ud synchronize];
-        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"VK Mod v1.0"
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"VK Mod v1.1"
                                                                     message:@"Мод для ВКонтакте: невидимка (нечиталка и неписалка), музыка со скачиванием и загрузкой в Яндекс Музыку, настройка вкладок, без рекламы и телеметрии.\n\nАвтор: alexl2004 (github.com/alexl2004games)"
                                                              preferredStyle:UIAlertControllerStyleAlert];
         [ac addAction:[UIAlertAction actionWithTitle:@"Продолжить" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
