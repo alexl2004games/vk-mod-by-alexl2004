@@ -644,6 +644,7 @@ final class MusicDownloadManager {
         let total = album.tracks.count
         let targetTracks = tracksToDownload ?? album.tracks
         let existingIds = overwriteExisting ? Set<String>() : existingTrackIds(in: album)
+        VKSTLogger.log("DOWNLOAD", "album start '\(cleanTitle)' tracks=\(targetTracks.count) existing=\(existingIds.count) resolvedURLs=\(resolvedURLs.count)")
 
         activeAlbumTask?.cancel()
         completedAlbumKeys.remove(key)
@@ -657,6 +658,7 @@ final class MusicDownloadManager {
             BackgroundTransferKeeper.shared.begin()
             var failedCount = 0
             defer {
+                VKSTLogger.log("DOWNLOAD", "album finish '\(cleanTitle)' completed=\(activeBatchCompleted)/\(targetTracks.count) failed=\(failedCount) cancelled=\(Task.isCancelled)")
                 if !Task.isCancelled && failedCount == 0 && activeBatchCompleted >= targetTracks.count && targetTracks.count > 0 {
                     completedAlbumKeys.insert(key)
                 }
@@ -691,6 +693,7 @@ final class MusicDownloadManager {
                 let urlString = resolvedURLs[trackItem.fullId] ?? resolvedURLs[baseKey] ?? trackItem.directURL?.absoluteString
                 guard let urlString, let streamURL = URL(string: urlString) else {
                     failedCount += 1
+                    VKSTLogger.log("DOWNLOAD", "missing URL for #\(trackItem.trackNumber) '\(trackItem.title)' id=\(trackItem.fullId)")
                     let failed = MusicDownloadItem(
                         displayName: "\(String(format: "%02d", trackItem.trackNumber)) — \(trackItem.title)",
                         subtitle: cleanTitle,
@@ -832,6 +835,7 @@ final class MusicDownloadManager {
 
         do {
             try Task.checkCancellation()
+            VKSTLogger.log("DOWNLOAD", "track start '\(fileDisplayName)' ext=\(track.streamURL.pathExtension.lowercased())")
             let tempAudioURL = try await downloadAudioToTemp(
                 track: track,
                 cookies: cookies,
@@ -852,15 +856,18 @@ final class MusicDownloadManager {
                 baseName: FilenameSanitizer.makeSafeFilename(fileDisplayName),
                 overwriteExisting: overwriteExisting
             )
+            VKSTLogger.log("DOWNLOAD", "track OK '\(finalFileURL.lastPathComponent)'")
             updateStatus(id: itemId, status: .completed(finalFileURL))
             return true
         } catch is CancellationError {
+            VKSTLogger.log("DOWNLOAD", "track cancelled '\(fileDisplayName)'")
             updateStatus(id: itemId, status: .cancelled)
             return false
         } catch {
             if Task.isCancelled {
                 updateStatus(id: itemId, status: .cancelled)
             } else {
+                VKSTLogger.log("DOWNLOAD", "track FAIL '\(fileDisplayName)': \(error.localizedDescription)")
                 updateStatus(id: itemId, status: .failed(error.localizedDescription))
             }
             return false

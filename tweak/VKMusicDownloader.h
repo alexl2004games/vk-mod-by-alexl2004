@@ -43,4 +43,15 @@ extern NSNotificationName const VKSTMusicDownloadProgressNotification;
 
 @end
 
+@interface VKSTLogger : NSObject
+
++ (BOOL)isEnabled;
++ (void)setEnabled:(BOOL)enabled;
++ (void)logCategory:(NSString *)category message:(NSString *)message;
++ (NSInteger)entryCount;
++ (NSString *)formattedLogText;
++ (void)clear;
+
+@end
+
 NS_ASSUME_NONNULL_END
