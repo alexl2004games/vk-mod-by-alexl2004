@@ -1,0 +1,295 @@
+import AVFoundation
+import Foundation
+import UIKit
+
+struct DownloadedAlbumFolder: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let folderURL: URL
+    let audioFiles: [URL]
+    let coverURL: URL?
+}
+
+@MainActor
+final class BackgroundTransferKeeper {
+    static let shared = BackgroundTransferKeeper()
+
+    private var activeCount: Int = 0
+    private var bgTaskId: UIBackgroundTaskIdentifier = .invalid
+    private var silentPlayer: AVAudioPlayer?
+
+    private static let silentWAVData: Data = {
+        let sampleRate: UInt32 = 8000
+        let numChannels: UInt16 = 1
+        let bitsPerSample: UInt16 = 16
+        let dataSize: UInt32 = sampleRate * UInt32(numChannels) * UInt32(bitsPerSample / 8)
+        let byteRate: UInt32 = sampleRate * UInt32(numChannels) * UInt32(bitsPerSample / 8)
+        let blockAlign: UInt16 = numChannels * (bitsPerSample / 8)
+        let chunkSize: UInt32 = 36 + dataSize
+
+        var wav = Data(capacity: Int(44 + dataSize))
+        func appendU32(_ v: UInt32) {
+            var le = v.littleEndian
+            withUnsafeBytes(of: &le) { wav.append(contentsOf: $0) }
+        }
+        func appendU16(_ v: UInt16) {
+            var le = v.littleEndian
+            withUnsafeBytes(of: &le) { wav.append(contentsOf: $0) }
+        }
+        wav.append(contentsOf: "RIFF".utf8)
+        appendU32(chunkSize)
+        wav.append(contentsOf: "WAVE".utf8)
+        wav.append(contentsOf: "fmt ".utf8)
+        appendU32(16)
+        appendU16(1)
+        appendU16(numChannels)
+        appendU32(sampleRate)
+        appendU32(byteRate)
+        appendU16(blockAlign)
+        appendU16(bitsPerSample)
+        wav.append(contentsOf: "data".utf8)
+        appendU32(dataSize)
+        wav.append(Data(count: Int(dataSize)))
+        return wav
+    }()
+
+    func begin() {
+        activeCount += 1
+        guard activeCount == 1 else { return }
+        startBackgroundTask()
+        startSilentAudioSession()
+    }
+
+    func end() {
+        guard activeCount > 0 else { return }
+        activeCount -= 1
+        guard activeCount == 0 else { return }
+        stopSilentAudioSession()
+        endBackgroundTask()
+    }
+
+    private func startBackgroundTask() {
+        guard bgTaskId == .invalid else { return }
+        bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "vkst_music_transfer") { [weak self] in
+            Task { @MainActor in
+                self?.endBackgroundTask()
+            }
+        }
+    }
+
+    private func endBackgroundTask() {
+        guard bgTaskId != .invalid else { return }
+        let id = bgTaskId
+        bgTaskId = .invalid
+        UIApplication.shared.endBackgroundTask(id)
+    }
+
+    private func startSilentAudioSession() {
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            try session.setActive(true)
+            let player = try AVAudioPlayer(data: Self.silentWAVData)
+            player.numberOfLoops = -1
+            player.volume = 0.0
+            player.prepareToPlay()
+            player.play()
+            silentPlayer = player
+        } catch {
+            silentPlayer = nil
+        }
+    }
+
+    private func stopSilentAudioSession() {
+        silentPlayer?.stop()
+        silentPlayer = nil
+    }
+}
+
+@MainActor
+@objc(VKSTMusicDownloader)
+public final class VKSTMusicDownloader: NSObject {
+    private static let downloader = MusicDownloadManager()
+
+    @objc public static func syncFolderFromDefaults() {
+        if let bookmark = UserDefaults.standard.data(forKey: "vkm_music_folder_bookmark") {
+            var isStale = false
+            if let url = try? URL(resolvingBookmarkData: bookmark, options: [], relativeTo: nil, bookmarkDataIsStale: &isStale) {
+                downloader.setDownloadFolder(url: url)
+                return
+            }
+        }
+        downloader.resetToDefaultFolder()
+    }
+
+    @objc public static func beginBackgroundTransfer() {
+        BackgroundTransferKeeper.shared.begin()
+    }
+
+    @objc public static func endBackgroundTransfer() {
+        BackgroundTransferKeeper.shared.end()
+    }
+
+    @objc public static func isDownloadingAlbumKey(_ albumKey: String) -> Bool {
+        downloader.activeBatchAlbumKey == albumKey
+    }
+
+    @objc public static func isAlbumCompletedKey(_ albumKey: String) -> Bool {
+        downloader.completedAlbumKeys.contains(albumKey)
+    }
+
+    @objc public static func activeAlbumCompletedCount() -> Int {
+        downloader.activeBatchCompleted
+    }
+
+    @objc public static func activeAlbumTotalCount() -> Int {
+        downloader.activeBatchTotal
+    }
+
+    @objc public static func downloadedCount(forAlbumTitle albumTitle: String) -> Int {
+        downloader.downloadedAudioCount(forAlbumTitle: albumTitle)
+    }
+
+    @objc public static func activeDownloadCount() -> Int {
+        downloader.activeDownloadCount
+    }
+
+    @objc public static func failedDownloadCount() -> Int {
+        downloader.downloads.filter {
+            switch $0.status {
+            case .failed, .cancelled: return true
+            default: return false
+            }
+        }.count
+    }
+
+    @objc public static func downloadItems() -> [[String: Any]] {
+        downloader.downloads.map { item in
+            var dict: [String: Any] = [
+                "id": item.id.uuidString,
+                "displayName": item.displayName,
+                "subtitle": item.subtitle ?? "",
+                "canRetry": (item.track != nil)
+            ]
+            switch item.status {
+            case .downloading(let progress):
+                dict["state"] = "downloading"
+                dict["progress"] = progress
+            case .converting:
+                dict["state"] = "converting"
+                dict["progress"] = 0.98
+            case .completed:
+                dict["state"] = "completed"
+                dict["progress"] = 1.0
+            case .cancelled:
+                dict["state"] = "cancelled"
+                dict["progress"] = 0.0
+            case .failed(let message):
+                dict["state"] = "failed"
+                dict["error"] = message
+                dict["progress"] = 0.0
+            }
+            return dict
+        }
+    }
+
+    @objc(retryDownloadWithId:userAgent:)
+    public static func retryDownload(id itemId: String, userAgent: String?) {
+        guard let uuid = UUID(uuidString: itemId) else { return }
+        downloader.retryDownload(id: uuid, userAgent: userAgent)
+    }
+
+    @objc(retryAllFailedWithUserAgent:)
+    public static func retryAllFailed(userAgent: String?) {
+        downloader.retryAllFailedDownloads(userAgent: userAgent)
+    }
+
+    @objc(cancelDownloadWithId:)
+    public static func cancelDownload(id itemId: String) {
+        guard let uuid = UUID(uuidString: itemId) else { return }
+        downloader.cancelDownload(id: uuid)
+    }
+
+    @objc public static func clearFinishedDownloads() {
+        downloader.clearFinishedDownloads()
+    }
+
+    @objc public static func cancelAllDownloads() {
+        downloader.cancelAllDownloads()
+    }
+
+    @objc(downloadTrackWithTitle:artist:album:coverURL:streamURL:userAgent:)
+    public static func downloadTrack(
+        title: String,
+        artist: String,
+        album: String?,
+        coverURL: String?,
+        streamURL: String,
+        userAgent: String?
+    ) {
+        guard let url = URL(string: streamURL) else { return }
+        let cov = coverURL.flatMap { $0.isEmpty ? nil : URL(string: $0) }
+        let meta = MusicTrackMetadata(
+            title: title,
+            artist: artist,
+            album: album,
+            albumArtist: artist,
+            year: nil,
+            genre: nil,
+            coverURL: cov,
+            trackNumber: nil,
+            totalTracks: nil,
+            streamURL: url,
+            durationText: nil
+        )
+        downloader.download(track: meta, subfolderName: album, overwriteExisting: false, userAgent: userAgent)
+    }
+
+    @objc(downloadAlbumWithKey:title:artist:coverURL:tracks:resolvedURLs:userAgent:)
+    public static func downloadAlbum(
+        key: String,
+        title: String,
+        artist: String,
+        coverURL: String?,
+        tracks: [[String: Any]],
+        resolvedURLs: [String: String],
+        userAgent: String?
+    ) {
+        let cov = coverURL.flatMap { $0.isEmpty ? nil : URL(string: $0) }
+        var items: [AlbumTrackItem] = []
+        for (idx, dict) in tracks.enumerated() {
+            guard let fullId = dict["fullId"] as? String, !fullId.isEmpty else { continue }
+            let tTitle = (dict["title"] as? String) ?? "Трек \(idx + 1)"
+            let tArtist = (dict["artist"] as? String) ?? artist
+            let tCov = (dict["coverURL"] as? String).flatMap { $0.isEmpty ? nil : URL(string: $0) } ?? cov
+            items.append(
+                AlbumTrackItem(
+                    fullId: fullId,
+                    title: tTitle,
+                    artist: tArtist,
+                    album: title,
+                    coverURL: tCov,
+                    trackNumber: idx + 1,
+                    directURL: nil
+                )
+            )
+        }
+        guard !items.isEmpty else { return }
+        let albumMeta = MusicAlbumMetadata(
+            title: title,
+            artist: artist,
+            year: nil,
+            genre: nil,
+            coverURL: cov,
+            tracks: items
+        )
+        downloader.downloadAlbum(
+            albumMeta,
+            albumKey: key,
+            resolvedURLs: resolvedURLs,
+            tracksToDownload: nil,
+            overwriteExisting: false,
+            userAgent: userAgent
+        )
+    }
+}

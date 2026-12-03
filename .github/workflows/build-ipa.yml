@@ -1,0 +1,58 @@
+name: Build VK Mod IPA
+
+on:
+  push:
+    paths:
+      - "input/*.ipa"
+  workflow_dispatch:
+    inputs:
+      ipa_url:
+        description: "Прямая ссылка на расшифрованный (decrypted) .ipa (оставьте пустым, если файл лежит в папке input/)"
+        required: false
+        default: ""
+        type: string
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Подготовка входного IPA
+        id: prepare
+        shell: bash
+        env:
+          IPA_URL: ${{ inputs.ipa_url }}
+        run: |
+          set -euo pipefail
+          mkdir -p work_input
+          if [ -n "${IPA_URL:-}" ]; then
+            echo "==> Скачивание IPA по ссылке..."
+            curl -fSL --retry 3 "$IPA_URL" -o work_input/decrypted.ipa
+            echo "ipa_path=$PWD/work_input/decrypted.ipa" >> "$GITHUB_OUTPUT"
+          else
+            FOUND="$(find input -maxdepth 1 -type f -name '*.ipa' | head -n 1 || true)"
+            if [ -z "$FOUND" ]; then
+              echo "Ошибка: не найден .ipa в папке input/ и не указана ссылка ipa_url." >&2
+              exit 1
+            fi
+            echo "==> Найден локальный IPA: $FOUND"
+            echo "ipa_path=$PWD/$FOUND" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Сборка vk_mod_by_alexl2004.ipa
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x patch.sh
+          ./patch.sh "${{ steps.prepare.outputs.ipa_path }}" "$PWD/vk_mod_by_alexl2004.ipa"
+          ls -lh "$PWD/vk_mod_by_alexl2004.ipa"
+
+      - name: Загрузка готового IPA в Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vk_mod_by_alexl2004
+          path: vk_mod_by_alexl2004.ipa
+          retention-days: 14
+          if-no-files-found: error

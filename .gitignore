@@ -1,0 +1,6 @@
+.DS_Store
+*.bak
+*.o
+*.dylib
+/vk_mod_by_alexl2004.ipa
+/work_input/
