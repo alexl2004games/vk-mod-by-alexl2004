@@ -1,8 +1,4 @@
 #!/usr/bin/env python3
-"""
-Injects LC_LOAD_DYLIB (or LC_LOAD_WEAK_DYLIB) into a 64-bit Mach-O executable.
-Safe: verifies free Mach-O header padding before writing and skips if already present.
-"""
 import struct
 import sys
 from pathlib import Path
@@ -51,7 +47,6 @@ def inject_dylib(binary_path: Path, dylib_install_path: str, weak: bool = False)
         raise RuntimeError(f"Not enough Mach-O header padding: need {cmd_size}, have {free_space}")
 
     load_cmd = LC_LOAD_WEAK_DYLIB if weak else LC_LOAD_DYLIB
-    # dylib_command: cmd, cmdsize, name.offset=24, timestamp=2, current_version=0x10000, compat_version=0x10000
     cmd_bytes = struct.pack("<IIIIII", load_cmd, cmd_size, 24, 2, 0x00010000, 0x00010000) + name_bytes
     cmd_bytes += b"\x00" * (cmd_size - len(cmd_bytes))
 

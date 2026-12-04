@@ -6,7 +6,7 @@ import UIKit
 public final class VKSTLogger: NSObject {
     private static let prefKey = "vkst_diag_logging_enabled"
     private static let lock = NSLock()
-    private static let maxEntries = 2000
+    private static let maxEntries = 4000
     private static var cachedEnabled: Bool = UserDefaults.standard.bool(forKey: prefKey)
     private static var entries: [String] = []
     private static let timeFormatter: DateFormatter = {
@@ -44,6 +44,36 @@ public final class VKSTLogger: NSObject {
         lock.unlock()
     }
 
+    private static let sensitiveParamRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: "((?:^|[?&;\\s])(?:access_token|refresh_token|vk_access_token|token|sid|sig|key|hash|session_id|yandexuid|yandex_login|sk|cookie|secret|password|passwd|auth|oauth|code|pin|captcha_key|phone|email|remixsid|remixnsid|remixdsid|remixstid|L)=)([^&;\\s\"]+)",
+        options: [.caseInsensitive]
+    )
+    private static let sensitiveJsonRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: "(\"(?:access_token|refresh_token|vk_access_token|token|sid|secret|password|cookie|authorization|session_id|yandexuid|yandex_login|sk|phone|email|oauth)\"\\s*:\\s*\")([^\"]*)(\")",
+        options: [.caseInsensitive]
+    )
+    private static let sensitiveHeaderRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: "((?:authorization|cookie|set-cookie)\\s*:\\s*(?:(?:Bearer|OAuth)\\s+)?)([^\\r\\n]+)",
+        options: [.caseInsensitive]
+    )
+
+    private static func sanitize(_ text: String) -> String {
+        var out = text
+        if let rx = sensitiveParamRegex, out.contains("=") {
+            let r = NSRange(out.startIndex..., in: out)
+            out = rx.stringByReplacingMatches(in: out, range: r, withTemplate: "$1***")
+        }
+        if let rx = sensitiveJsonRegex, out.contains(":") {
+            let r = NSRange(out.startIndex..., in: out)
+            out = rx.stringByReplacingMatches(in: out, range: r, withTemplate: "$1***$3")
+        }
+        if let rx = sensitiveHeaderRegex, out.contains(":") {
+            let r = NSRange(out.startIndex..., in: out)
+            out = rx.stringByReplacingMatches(in: out, range: r, withTemplate: "$1***")
+        }
+        return out
+    }
+
     @objc(logCategory:message:)
     public static func log(_ category: String, _ message: String) {
         lock.lock()
@@ -52,7 +82,8 @@ public final class VKSTLogger: NSObject {
             return
         }
         let ts = timeFormatter.string(from: Date())
-        let line = "[\(ts)] [\(category)] \(message)"
+        let safeMsg = sanitize(message)
+        let line = "[\(ts)] [\(category)] \(safeMsg)"
         entries.append(line)
         if entries.count > maxEntries {
             entries.removeFirst(entries.count - maxEntries)
@@ -73,6 +104,11 @@ public final class VKSTLogger: NSObject {
         lock.unlock()
     }
 
+    private static func prefBool(_ key: String, defaultVal: Bool = true) -> Bool {
+        let ud = UserDefaults.standard
+        return ud.object(forKey: key) == nil ? defaultVal : ud.bool(forKey: key)
+    }
+
     @objc public static func formattedLogText() -> String {
         lock.lock()
         let enabled = cachedEnabled
@@ -85,12 +121,14 @@ public final class VKSTLogger: NSObject {
         let bundleId = Bundle.main.bundleIdentifier ?? "?"
         let iosVer = ProcessInfo.processInfo.operatingSystemVersionString
         let nowStr = headerFormatter.string(from: Date())
+        let flags = "antiRead=\(prefBool("vkst_anti_read_enabled") ? 1 : 0) antiTyping=\(prefBool("vkst_anti_typing_enabled") ? 1 : 0) adBlock=\(prefBool("vkst_ad_block_enabled") ? 1 : 0) hideRecs=\(prefBool("vkst_hide_recs_enabled") ? 1 : 0) cleanMenu=\(prefBool("vkst_clean_menu_enabled") ? 1 : 0) telBlock=\(prefBool("vkst_telemetry_block_enabled") ? 1 : 0) stripMeta=\(prefBool("vkst_strip_metadata_enabled") ? 1 : 0) bgPlay=\(prefBool("vkst_bg_playback_enabled") ? 1 : 0)"
 
         var header = """
-        VK Mod by alexl2004 v1.1 — Diagnostic Log
+        VK Mod by alexl2004 v1.2 — Diagnostic Log
         Time: \(nowStr)
         iOS: \(iosVer)
         VK: \(shortVer) (\(buildVer)) | Bundle: \(bundleId)
+        Flags: \(flags)
         Logger: \(enabled ? "ON" : "OFF") | Entries: \(snapshot.count)
         ========================================
         """
@@ -103,12 +141,31 @@ public final class VKSTLogger: NSObject {
     }
 }
 
-struct DownloadedAlbumFolder: Identifiable, Equatable {
-    let id: String
-    let name: String
-    let folderURL: URL
-    let audioFiles: [URL]
-    let coverURL: URL?
+
+private final class BgTaskTokenBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var taskId: UIBackgroundTaskIdentifier = .invalid
+
+    func set(_ newId: UIBackgroundTaskIdentifier) {
+        lock.lock()
+        taskId = newId
+        lock.unlock()
+    }
+
+    func take() -> UIBackgroundTaskIdentifier {
+        lock.lock()
+        let cur = taskId
+        taskId = .invalid
+        lock.unlock()
+        return cur
+    }
+
+    var isActive: Bool {
+        lock.lock()
+        let active = (taskId != .invalid)
+        lock.unlock()
+        return active
+    }
 }
 
 @MainActor
@@ -116,8 +173,10 @@ final class BackgroundTransferKeeper {
     static let shared = BackgroundTransferKeeper()
 
     private var activeCount: Int = 0
-    private var bgTaskId: UIBackgroundTaskIdentifier = .invalid
+    private let bgTaskBox = BgTaskTokenBox()
     private var silentPlayer: AVAudioPlayer?
+    private var didActivateAudioSession = false
+    private var watchdogTask: Task<Void, Never>?
 
     private static let silentWAVData: Data = {
         let sampleRate: UInt32 = 8000
@@ -160,6 +219,7 @@ final class BackgroundTransferKeeper {
         guard activeCount == 1 else { return }
         startBackgroundTask()
         startSilentAudioSession()
+        startWatchdog()
     }
 
     func end() {
@@ -167,25 +227,43 @@ final class BackgroundTransferKeeper {
         activeCount -= 1
         VKSTLogger.log("BG", "end() activeCount=\(activeCount)")
         guard activeCount == 0 else { return }
+        stopAll()
+    }
+
+    private func startWatchdog() {
+        watchdogTask?.cancel()
+        watchdogTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 600_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.activeCount = 0
+            self?.stopAll()
+        }
+    }
+
+    private func stopAll() {
+        watchdogTask?.cancel()
+        watchdogTask = nil
         stopSilentAudioSession()
         endBackgroundTask()
     }
 
     private func startBackgroundTask() {
-        guard bgTaskId == .invalid else { return }
-        bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "vkst_music_transfer") { [weak self] in
-            VKSTLogger.log("BG", "beginBackgroundTask expired by iOS")
-            Task { @MainActor in
-                self?.endBackgroundTask()
+        guard !bgTaskBox.isActive else { return }
+        let box = bgTaskBox
+        let startedId = UIApplication.shared.beginBackgroundTask(withName: "vkst_music_transfer") {
+            let expiredId = box.take()
+            if expiredId != .invalid {
+                UIApplication.shared.endBackgroundTask(expiredId)
             }
+            VKSTLogger.log("BG", "beginBackgroundTask expired by iOS")
         }
-        VKSTLogger.log("BG", "bgTask started id=\(bgTaskId.rawValue)")
+        bgTaskBox.set(startedId)
+        VKSTLogger.log("BG", "bgTask started id=\(startedId.rawValue)")
     }
 
     private func endBackgroundTask() {
-        guard bgTaskId != .invalid else { return }
-        let id = bgTaskId
-        bgTaskId = .invalid
+        let id = bgTaskBox.take()
+        guard id != .invalid else { return }
         UIApplication.shared.endBackgroundTask(id)
         VKSTLogger.log("BG", "bgTask ended id=\(id.rawValue)")
     }
@@ -193,8 +271,11 @@ final class BackgroundTransferKeeper {
     private func startSilentAudioSession() {
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-            try session.setActive(true)
+            if session.category != .playback && session.category != .playAndRecord && session.category != .record {
+                try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+                try session.setActive(true)
+                didActivateAudioSession = true
+            }
             let player = try AVAudioPlayer(data: Self.silentWAVData)
             player.numberOfLoops = -1
             player.volume = 0.0
@@ -211,6 +292,13 @@ final class BackgroundTransferKeeper {
     private func stopSilentAudioSession() {
         silentPlayer?.stop()
         silentPlayer = nil
+        if didActivateAudioSession {
+            didActivateAudioSession = false
+            let session = AVAudioSession.sharedInstance()
+            if !session.isOtherAudioPlaying {
+                try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            }
+        }
     }
 }
 
@@ -264,10 +352,8 @@ public final class VKSTMusicDownloader: NSObject {
 
     @objc public static func failedDownloadCount() -> Int {
         downloader.downloads.filter {
-            switch $0.status {
-            case .failed, .cancelled: return true
-            default: return false
-            }
+            if case .failed = $0.status { return true }
+            return false
         }.count
     }
 

@@ -61,6 +61,7 @@ extern NSNotificationName const VKSTMusicLibraryDidChangeNotification;
 - (void)setMusicFolderURL:(NSURL *)url;
 - (void)resetToDefaultFolder;
 - (NSArray<VKSTLocalAlbumFolder *> *)listLocalAlbums;
+- (void)listLocalAlbumsWithCompletion:(void (^)(NSArray<VKSTLocalAlbumFolder *> *albums))completion;
 - (nullable NSData *)readFileDataAtURL:(NSURL *)fileURL;
 @end
 

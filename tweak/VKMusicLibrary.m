@@ -1,5 +1,6 @@
 #import "VKMusicLibrary.h"
 #import "VKMusicDownloader.h"
+#import <os/lock.h>
 
 NSNotificationName const VKSTMusicLibraryDidChangeNotification = @"VKSTMusicLibraryDidChangeNotification";
 
@@ -25,11 +26,14 @@ static NSString *const kPrefFolderName     = @"vkm_music_folder_name";
 @end
 
 @interface VKSTMusicLibraryManager ()
-@property (nonatomic, copy) NSString *selectedFolderName;
 @property (nonatomic, strong, nullable) NSData *folderBookmarkData;
 @end
 
-@implementation VKSTMusicLibraryManager
+@implementation VKSTMusicLibraryManager {
+    os_unfair_lock _lock;
+    NSString *_selectedFolderName;
+    NSData *_folderBookmarkData;
+}
 
 + (instancetype)shared {
     static VKSTMusicLibraryManager *inst = nil;
@@ -42,11 +46,26 @@ static NSString *const kPrefFolderName     = @"vkm_music_folder_name";
 
 - (instancetype)init {
     if (self = [super init]) {
+        _lock = OS_UNFAIR_LOCK_INIT;
         NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
         _folderBookmarkData = [ud dataForKey:kPrefFolderBookmark];
-        _selectedFolderName = [ud stringForKey:kPrefFolderName] ?: @"Файлы → VK → VK Music";
+        _selectedFolderName = [[ud stringForKey:kPrefFolderName] copy] ?: @"Файлы → VK → VK Music";
     }
     return self;
+}
+
+- (NSString *)selectedFolderName {
+    os_unfair_lock_lock(&_lock);
+    NSString *name = _selectedFolderName;
+    os_unfair_lock_unlock(&_lock);
+    return name;
+}
+
+- (NSData *)folderBookmarkData {
+    os_unfair_lock_lock(&_lock);
+    NSData *data = _folderBookmarkData;
+    os_unfair_lock_unlock(&_lock);
+    return data;
 }
 
 - (BOOL)hasCustomFolder {
@@ -68,34 +87,38 @@ static NSString *const kPrefFolderName     = @"vkm_music_folder_name";
                                               error:&err];
     if (didStart) [url stopAccessingSecurityScopedResource];
     if (bookmark && !err) {
-        self.folderBookmarkData = bookmark;
-        self.selectedFolderName = url.lastPathComponent.length > 0 ? url.lastPathComponent : @"Выбранная папка";
+        NSString *name = url.lastPathComponent.length > 0 ? [url.lastPathComponent copy] : @"Выбранная папка";
+        os_unfair_lock_lock(&_lock);
+        _folderBookmarkData = bookmark;
+        _selectedFolderName = name;
+        os_unfair_lock_unlock(&_lock);
         NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
         [ud setObject:bookmark forKey:kPrefFolderBookmark];
-        [ud setObject:self.selectedFolderName forKey:kPrefFolderName];
-        [ud synchronize];
+        [ud setObject:name forKey:kPrefFolderName];
         [VKSTMusicDownloader syncFolderFromDefaults];
         [self notifyChanged];
     }
 }
 
 - (void)resetToDefaultFolder {
-    self.folderBookmarkData = nil;
-    self.selectedFolderName = @"Файлы → VK → VK Music";
+    os_unfair_lock_lock(&_lock);
+    _folderBookmarkData = nil;
+    _selectedFolderName = @"Файлы → VK → VK Music";
+    os_unfair_lock_unlock(&_lock);
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     [ud removeObjectForKey:kPrefFolderBookmark];
     [ud removeObjectForKey:kPrefFolderName];
-    [ud synchronize];
     [VKSTMusicDownloader syncFolderFromDefaults];
     [self notifyChanged];
 }
 
 - (id)withResolvedRootFolder:(id (^)(NSURL *rootFolder))block {
     NSURL *resolvedExternal = nil;
-    if (self.folderBookmarkData) {
+    NSData *bookmark = self.folderBookmarkData;
+    if (bookmark) {
         BOOL isStale = NO;
         NSError *err = nil;
-        NSURL *folderURL = [NSURL URLByResolvingBookmarkData:self.folderBookmarkData
+        NSURL *folderURL = [NSURL URLByResolvingBookmarkData:bookmark
                                                      options:0
                                                relativeToURL:nil
                                          bookmarkDataIsStale:&isStale
@@ -188,6 +211,16 @@ static NSString *const kPrefFolderName     = @"vkm_music_folder_name";
         }
         return albums;
     }];
+}
+
+- (void)listLocalAlbumsWithCompletion:(void (^)(NSArray<VKSTLocalAlbumFolder *> *albums))completion {
+    if (!completion) return;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSArray<VKSTLocalAlbumFolder *> *albums = [self listLocalAlbums];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completion(albums ?: @[]);
+        });
+    });
 }
 
 - (NSData *)readFileDataAtURL:(NSURL *)fileURL {

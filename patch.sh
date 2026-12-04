@@ -81,6 +81,7 @@ DYLIB_OUT="$WORK_DIR/VKStealthTweak.dylib"
   -framework Foundation \
   -framework UIKit \
   -framework CoreGraphics \
+  -framework ImageIO \
   -framework CoreMedia \
   -framework QuartzCore \
   -framework WebKit \
