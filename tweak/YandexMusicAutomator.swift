@@ -157,7 +157,7 @@ public final class VKSTYandexSwiftAutomator: NSObject, WKNavigationDelegate, WKU
                         fetchArgs = [input, nextInit];
                         abortTimer = setTimeout(function() {
                             try { ctrl.abort(); } catch (e) {}
-                        }, 25000);
+                        }, 90000);
                     }
                 }
                 if (tracked) window.__vkmYandexActiveUploads++;
@@ -168,27 +168,21 @@ public final class VKSTYandexSwiftAutomator: NSObject, WKNavigationDelegate, WKU
                         window.__vkmYandexActiveUploads = Math.max(0, window.__vkmYandexActiveUploads - 1);
                         if (r && r.ok) {
                             window.__vkmYandexCompletedUploads++;
-                            if (target) window.__vkmYandexTargetOk++;
+                            if (target) {
+                                window.__vkmYandexTargetOk++;
+                                try { window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.vkmYandexEvent && window.webkit.messageHandlers.vkmYandexEvent.postMessage('target_ok'); } catch (e) {}
+                            }
                         } else {
                             window.__vkmYandexFailedUploads++;
-                            if (target) window.__vkmYandexTargetFail++;
+                            if (target) {
+                                window.__vkmYandexTargetFail++;
+                                try { window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.vkmYandexEvent && window.webkit.messageHandlers.vkmYandexEvent.postMessage('target_fail'); } catch (e) {}
+                            }
                         }
                     }
                     if (interesting) {
                         var st = r ? r.status : -1;
-                        if (r && (!r.ok || target)) {
-                            try {
-                                r.clone().text().then(function(txt) {
-                                    pushNetLog('fetch ' + method + ' ' + shortUrl(urlStr) + ' -> ' + st + ' (' + ms + 'ms) body=' + String(txt || '').replace(/\s+/g, ' ').slice(0, 120));
-                                }).catch(function() {
-                                    pushNetLog('fetch ' + method + ' ' + shortUrl(urlStr) + ' -> ' + st + ' (' + ms + 'ms)');
-                                });
-                            } catch (e) {
-                                pushNetLog('fetch ' + method + ' ' + shortUrl(urlStr) + ' -> ' + st + ' (' + ms + 'ms)');
-                            }
-                        } else {
-                            pushNetLog('fetch ' + method + ' ' + shortUrl(urlStr) + ' -> ' + st + ' (' + ms + 'ms)' + (tracked ? ' [tracked]' : ''));
-                        }
+                        pushNetLog('fetch ' + method + ' ' + shortUrl(urlStr) + ' -> ' + st + ' (' + ms + 'ms)' + (tracked ? ' [tracked]' : ''));
                     }
                     return r;
                 }, function(err) {
@@ -222,7 +216,7 @@ public final class VKSTYandexSwiftAutomator: NSObject, WKNavigationDelegate, WKU
                 if (tracked || interesting) {
                     if (tracked) {
                         window.__vkmYandexActiveUploads++;
-                        try { if (!this.timeout) this.timeout = 25000; } catch (e) {}
+                        try { if (!this.timeout) this.timeout = 90000; } catch (e) {}
                     }
                     var selfXhr = this;
                     var done = false;
@@ -235,17 +229,19 @@ public final class VKSTYandexSwiftAutomator: NSObject, WKNavigationDelegate, WKU
                             window.__vkmYandexActiveUploads = Math.max(0, window.__vkmYandexActiveUploads - 1);
                             if (ok) {
                                 window.__vkmYandexCompletedUploads++;
-                                if (target) window.__vkmYandexTargetOk++;
+                                if (target) {
+                                    window.__vkmYandexTargetOk++;
+                                    try { window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.vkmYandexEvent && window.webkit.messageHandlers.vkmYandexEvent.postMessage('target_ok'); } catch (e) {}
+                                }
                             } else {
                                 window.__vkmYandexFailedUploads++;
-                                if (target) window.__vkmYandexTargetFail++;
+                                if (target) {
+                                    window.__vkmYandexTargetFail++;
+                                    try { window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.vkmYandexEvent && window.webkit.messageHandlers.vkmYandexEvent.postMessage('target_fail'); } catch (e) {}
+                                }
                             }
                         }
-                        var extra = '';
-                        if (!ok || target) {
-                            try { extra = ' body=' + String(selfXhr.responseText || '').replace(/\s+/g, ' ').slice(0, 120); } catch (e) {}
-                        }
-                        pushNetLog('xhr(' + evName + ') ' + selfXhr.__vkmMethod + ' ' + shortUrl(selfXhr.__vkmUrl) + ' -> ' + selfXhr.status + ' (' + ms + 'ms)' + (tracked ? ' [tracked]' : '') + extra);
+                        pushNetLog('xhr(' + evName + ') ' + selfXhr.__vkmMethod + ' ' + shortUrl(selfXhr.__vkmUrl) + ' -> ' + selfXhr.status + ' (' + ms + 'ms)' + (tracked ? ' [tracked]' : ''));
                     };
                     this.addEventListener('loadend', function() { dec('loadend'); });
                     this.addEventListener('error', function() { dec('error'); });
@@ -499,9 +495,23 @@ public final class VKSTYandexSwiftAutomator: NSObject, WKNavigationDelegate, WKU
     })();
     """#
 
+    private final class WeakMessageProxy: NSObject, WKScriptMessageHandler {
+        weak var owner: VKSTYandexSwiftAutomator?
+        init(owner: VKSTYandexSwiftAutomator) { self.owner = owner }
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            if let event = message.body as? String {
+                Task { @MainActor [weak self] in
+                    self?.owner?.handleJSEvent(event)
+                }
+            }
+        }
+    }
+
     private let webView: WKWebView
     private var hiddenHost: UIView?
     private var runTask: Task<Void, Never>?
+    private var activeRunToken: UUID?
+    private var pendingUploadEvent: String?
 
     private override init() {
         let config = WKWebViewConfiguration()
@@ -513,7 +523,7 @@ public final class VKSTYandexSwiftAutomator: NSObject, WKNavigationDelegate, WKU
         let script = WKUserScript(
             source: Self.automationHelperScript,
             injectionTime: .atDocumentStart,
-            forMainFrameOnly: false
+            forMainFrameOnly: true
         )
         config.userContentController.addUserScript(script)
 
@@ -521,8 +531,13 @@ public final class VKSTYandexSwiftAutomator: NSObject, WKNavigationDelegate, WKU
         view.customUserAgent = Self.desktopUserAgent
         self.webView = view
         super.init()
+        config.userContentController.add(WeakMessageProxy(owner: self), name: "vkmYandexEvent")
         view.navigationDelegate = self
         view.uiDelegate = self
+    }
+
+    private func handleJSEvent(_ event: String) {
+        pendingUploadEvent = event
     }
 
     @objc public var isRunning: Bool {
@@ -552,9 +567,17 @@ public final class VKSTYandexSwiftAutomator: NSObject, WKNavigationDelegate, WKU
         }
     }
 
+    private func safeURLString(_ url: URL?) -> String {
+        guard let url else { return "nil" }
+        let host = url.host ?? ""
+        return host + url.path
+    }
+
     private func releaseWebViewMemory() {
         webView.stopLoading()
         webView.loadHTMLString("", baseURL: nil)
+        hiddenHost?.removeFromSuperview()
+        hiddenHost = nil
     }
 
     private func readLocalFileData(at url: URL) -> Data? {
@@ -571,6 +594,7 @@ public final class VKSTYandexSwiftAutomator: NSObject, WKNavigationDelegate, WKU
 
     @objc public func cancel() {
         VKSTLogger.log("YANDEX", "cancel() called (phase=\(phaseRaw))")
+        activeRunToken = nil
         runTask?.cancel()
         runTask = nil
         releaseWebViewMemory()
@@ -584,24 +608,33 @@ public final class VKSTYandexSwiftAutomator: NSObject, WKNavigationDelegate, WKU
     @objc(uploadAlbumWithName:audioFiles:coverURL:)
     public func uploadAlbum(name: String, audioFiles: [URL], coverURL: URL?) {
         VKSTLogger.log("YANDEX", "uploadAlbum start: '\(name)' files=\(audioFiles.count) cover=\(coverURL?.lastPathComponent ?? "none")")
+        let previousTask = runTask
+        previousTask?.cancel()
+        let token = UUID()
+        activeRunToken = token
         ensureHiddenHostAttached()
         activeAlbumName = name
         completedPlaylistURL = nil
         completedUploadedCount = 0
         failureReason = nil
-        runTask?.cancel()
         runTask = Task { [weak self] in
-            guard let self else { return }
-            await self.executePipeline(name: name, audioFiles: audioFiles, coverURL: coverURL)
+            await previousTask?.value
+            guard let self, !Task.isCancelled, self.activeRunToken == token else { return }
+            await self.executePipeline(name: name, audioFiles: audioFiles, coverURL: coverURL, token: token)
         }
     }
 
+    private func isRunActive(_ token: UUID) -> Bool {
+        activeRunToken == token && !Task.isCancelled
+    }
+
     private func fail(_ reason: String) {
-        VKSTLogger.log("YANDEX", "FAIL: \(reason) url=\(webView.url?.absoluteString ?? "nil")")
+        VKSTLogger.log("YANDEX", "FAIL: \(reason) url=\(safeURLString(webView.url))")
         failureReason = reason
         statusMessage = reason
         phaseRaw = 8
         notifyChanged()
+        releaseWebViewMemory()
     }
 
     private func flushJSNetLogs() async {
@@ -620,7 +653,7 @@ public final class VKSTYandexSwiftAutomator: NSObject, WKNavigationDelegate, WKU
         }
     }
 
-    private func executePipeline(name: String, audioFiles: [URL], coverURL: URL?) async {
+    private func executePipeline(name: String, audioFiles: [URL], coverURL: URL?, token: UUID) async {
         guard !audioFiles.isEmpty else {
             fail("В выбранном альбоме нет аудиофайлов")
             return
@@ -644,13 +677,13 @@ public final class VKSTYandexSwiftAutomator: NSObject, WKNavigationDelegate, WKU
         req.setValue(Self.desktopUserAgent, forHTTPHeaderField: "User-Agent")
         webView.load(req)
 
-        // Step 1: Wait for collection or detect login required
         var probeState = "loading"
         var probeAttempts = 0
         for attempt in 0..<40 {
-            if Task.isCancelled { return }
+            guard isRunActive(token) else { return }
             probeAttempts = attempt + 1
             try? await Task.sleep(nanoseconds: 450_000_000)
+            guard isRunActive(token) else { return }
             if let result = try? await webView.evaluateJavaScript("window.__vkmYandexProbe ? window.__vkmYandexProbe() : 'loading'") as? String {
                 probeState = result
                 if probeState == "ready_collection" || probeState == "needs_login" {
@@ -658,11 +691,13 @@ public final class VKSTYandexSwiftAutomator: NSObject, WKNavigationDelegate, WKU
                 }
             }
         }
-        VKSTLogger.log("YANDEX", "step1 probe=\(probeState) attempts=\(probeAttempts) url=\(webView.url?.absoluteString ?? "nil")")
+        guard isRunActive(token) else { return }
+        VKSTLogger.log("YANDEX", "step1 probe=\(probeState) attempts=\(probeAttempts) url=\(safeURLString(webView.url))")
 
         if probeState == "needs_login" {
             phaseRaw = 2
             statusMessage = "Нужен вход в аккаунт Яндекса"
+            releaseWebViewMemory()
             notifyChanged()
             return
         }
@@ -672,25 +707,25 @@ public final class VKSTYandexSwiftAutomator: NSObject, WKNavigationDelegate, WKU
             return
         }
 
-        // Step 2: Click "Create playlist"
         phaseRaw = 3
         progress = 0.14
         statusMessage = "Создание плейлиста «\(name)»…"
         notifyChanged()
 
         let clickRes = (try? await webView.evaluateJavaScript("window.__vkmYandexClickCreatePlaylist ? window.__vkmYandexClickCreatePlaylist() : 'missing'") as? String) ?? "nil"
+        guard isRunActive(token) else { return }
         VKSTLogger.log("YANDEX", "step2 createClick=\(clickRes)")
         if !clickRes.hasPrefix("clicked:") {
             fail("Кнопка создания плейлиста не найдена.")
             return
         }
 
-        // Step 3: Wait for new playlist page with upload button
         var playlistReady = false
         var handledModal = false
         for attempt in 0..<30 {
-            if Task.isCancelled { return }
+            guard isRunActive(token) else { return }
             try? await Task.sleep(nanoseconds: 400_000_000)
+            guard isRunActive(token) else { return }
             if !handledModal && attempt == 3 {
                 let modalRes = (try? await webView.callAsyncJavaScript(
                     "return window.__vkmYandexHandleCreateModal ? window.__vkmYandexHandleCreateModal(t) : 'missing';",
@@ -698,15 +733,17 @@ public final class VKSTYandexSwiftAutomator: NSObject, WKNavigationDelegate, WKU
                     in: nil,
                     contentWorld: .page
                 ) as? String) ?? "nil"
+                guard isRunActive(token) else { return }
                 VKSTLogger.log("YANDEX", "step3 modalRes=\(modalRes)")
                 if modalRes == "submitted_modal" { handledModal = true }
             }
             if let ready = try? await webView.evaluateJavaScript("window.__vkmYandexIsPlaylistReady ? window.__vkmYandexIsPlaylistReady() : false") as? Bool, ready {
                 playlistReady = true
-                VKSTLogger.log("YANDEX", "step3 playlistReady attempt=\(attempt + 1) url=\(webView.url?.absoluteString ?? "nil")")
+                VKSTLogger.log("YANDEX", "step3 playlistReady attempt=\(attempt + 1) url=\(safeURLString(webView.url))")
                 break
             }
         }
+        guard isRunActive(token) else { return }
         await flushJSNetLogs()
         await logDomSummary("after_create")
 
@@ -715,50 +752,55 @@ public final class VKSTYandexSwiftAutomator: NSObject, WKNavigationDelegate, WKU
             return
         }
 
-        // Step 4: Rename playlist
         phaseRaw = 4
         progress = 0.22
         statusMessage = "Переименование в «\(name)»…"
         notifyChanged()
 
         let startedRename = (try? await webView.evaluateJavaScript("window.__vkmYandexStartRename ? window.__vkmYandexStartRename() : false") as? Bool) ?? false
+        guard isRunActive(token) else { return }
         var committedRename = false
         if startedRename {
             try? await Task.sleep(nanoseconds: 600_000_000)
+            guard isRunActive(token) else { return }
             committedRename = (try? await webView.callAsyncJavaScript(
                 "return window.__vkmYandexCommitRename ? window.__vkmYandexCommitRename(title) : false;",
                 arguments: ["title": name],
                 in: nil,
                 contentWorld: .page
             ) as? Bool) ?? false
+            guard isRunActive(token) else { return }
             try? await Task.sleep(nanoseconds: 800_000_000)
+            guard isRunActive(token) else { return }
         }
         VKSTLogger.log("YANDEX", "step4 rename started=\(startedRename) committed=\(committedRename)")
         await flushJSNetLogs()
 
-        // Step 5: Upload cover image if present
         if let coverURL, let coverData = readLocalFileData(at: coverURL), !coverData.isEmpty {
+            guard isRunActive(token) else { return }
             phaseRaw = 5
             progress = 0.28
             statusMessage = "Загрузка обложки…"
             notifyChanged()
-            let isPNG = coverURL.pathExtension.lowercased() == "png"
+            let isPNG = coverData.starts(with: [0x89, 0x50, 0x4E, 0x47])
             let mime = isPNG ? "image/png" : "image/jpeg"
+            let uploadCoverName = isPNG ? "cover.png" : "cover.jpg"
             let base64 = coverData.base64EncodedString()
             let coverRes = (try? await webView.callAsyncJavaScript(
                 "return window.__vkmYandexInjectFile ? window.__vkmYandexInjectFile(b64, name, mime, 'image') : 'missing';",
-                arguments: ["b64": base64, "name": coverURL.lastPathComponent, "mime": mime],
+                arguments: ["b64": base64, "name": uploadCoverName, "mime": mime],
                 in: nil,
                 contentWorld: .page
             ) as? String) ?? "nil"
+            guard isRunActive(token) else { return }
             VKSTLogger.log("YANDEX", "step5 cover bytes=\(coverData.count) mime=\(mime) res=\(coverRes)")
             try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard isRunActive(token) else { return }
             await flushJSNetLogs()
         }
 
         let playlistURL = webView.url
 
-        // Step 6: Upload tracks 1-by-1 with real upload-target verification & auto-recovery on stall
         var uploaded = 0
         var failedTracks = 0
         for (index, fileURL) in audioFiles.enumerated() {
@@ -786,6 +828,7 @@ public final class VKSTYandexSwiftAutomator: NSObject, WKNavigationDelegate, WKU
             var trackUploaded = false
             for attempt in 1...3 {
                 if Task.isCancelled { releaseWebViewMemory(); return }
+                pendingUploadEvent = nil
                 _ = try? await webView.evaluateJavaScript("window.__vkmYandexClearStaged && window.__vkmYandexClearStaged(); window.__vkmYandexResetUploadCounters && window.__vkmYandexResetUploadCounters();")
 
                 let count = (try? await webView.callAsyncJavaScript(
@@ -813,12 +856,23 @@ public final class VKSTYandexSwiftAutomator: NSObject, WKNavigationDelegate, WKU
                 var targetFail = 0
                 var activeReqs = 0
                 var finalPoll = 0
-                // Poll every 250ms up to 30s (fetch itself aborts at 25s)
-                for poll in 0..<120 {
-                    if Task.isCancelled { releaseWebViewMemory(); return }
+
+                for poll in 0..<180 {
+                    guard isRunActive(token) else { releaseWebViewMemory(); return }
                     finalPoll = poll + 1
-                    try? await Task.sleep(nanoseconds: 250_000_000)
-                    await flushJSNetLogs()
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    guard isRunActive(token) else { releaseWebViewMemory(); return }
+                    if let ev = pendingUploadEvent {
+                        pendingUploadEvent = nil
+                        if ev == "target_ok" {
+                            targetOk = 1
+                            trackUploaded = true
+                            break
+                        } else if ev == "target_fail" {
+                            targetFail = 1
+                            break
+                        }
+                    }
                     if let stats = try? await webView.evaluateJavaScript("window.__vkmYandexUploadStats ? window.__vkmYandexUploadStats() : {idle:true,active:0,completed:0,failed:0,targetOk:0,targetFail:0}") as? [String: Any] {
                         let isIdle = (stats["idle"] as? Bool) ?? true
                         activeReqs = (stats["active"] as? Int) ?? 0
@@ -834,12 +888,12 @@ public final class VKSTYandexSwiftAutomator: NSObject, WKNavigationDelegate, WKU
                         if targetFail > 0 && activeReqs == 0 {
                             break
                         }
-                        if !sawActivity && poll >= 24 {
+                        if !sawActivity && poll >= 12 {
                             break
                         }
                         if sawActivity && isIdle && activeReqs == 0 {
                             idleAfterActivity += 1
-                            if idleAfterActivity >= 8 { break }
+                            if idleAfterActivity >= 4 { break }
                         } else {
                             idleAfterActivity = 0
                         }
@@ -861,10 +915,11 @@ public final class VKSTYandexSwiftAutomator: NSObject, WKNavigationDelegate, WKU
 
             if trackUploaded {
                 uploaded += 1
-                progress = 0.30 + 0.68 * (Double(uploaded) / Double(max(1, total)))
+                progress = max(progress, 0.30 + 0.68 * (Double(uploaded) / Double(max(1, total))))
                 statusMessage = "Загружено в Яндекс Музыку: \(uploaded) из \(total)…"
                 notifyChanged()
                 try? await Task.sleep(nanoseconds: 350_000_000)
+                guard isRunActive(token) else { releaseWebViewMemory(); return }
             } else {
                 failedTracks += 1
                 VKSTLogger.log("YANDEX", "track #\(index + 1)/\(total) FAILED after 3 attempts: \(fileName)")
@@ -872,32 +927,36 @@ public final class VKSTYandexSwiftAutomator: NSObject, WKNavigationDelegate, WKU
         }
 
         try? await Task.sleep(nanoseconds: 1_500_000_000)
+        guard isRunActive(token) else { releaseWebViewMemory(); return }
         await flushJSNetLogs()
         await logDomSummary("final")
         completedPlaylistURL = playlistURL ?? webView.url
         completedUploadedCount = uploaded
         progress = 1.0
+        guard isRunActive(token) else { releaseWebViewMemory(); return }
         if failedTracks == 0 {
             statusMessage = "Готово! Загружено треков: \(uploaded) из \(total)"
         } else {
             statusMessage = "Загружено треков: \(uploaded) из \(total) (ошибок: \(failedTracks))"
         }
-        VKSTLogger.log("YANDEX", "DONE uploaded=\(uploaded)/\(total) failed=\(failedTracks) url=\(completedPlaylistURL?.absoluteString ?? "nil")")
+        VKSTLogger.log("YANDEX", "DONE uploaded=\(uploaded)/\(total) failed=\(failedTracks) url=\(safeURLString(completedPlaylistURL))")
         phaseRaw = 7
         notifyChanged()
         releaseWebViewMemory()
     }
 
     private func reloadPlaylistPage(_ url: URL) async -> Bool {
-        VKSTLogger.log("YANDEX", "reloading playlist page: \(url.absoluteString)")
+        VKSTLogger.log("YANDEX", "reloading playlist page: \(safeURLString(url))")
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         req.setValue(Self.desktopUserAgent, forHTTPHeaderField: "User-Agent")
         webView.load(req)
         for _ in 0..<30 {
             if Task.isCancelled { return false }
             try? await Task.sleep(nanoseconds: 400_000_000)
+            if Task.isCancelled { return false }
             if let ready = try? await webView.evaluateJavaScript("window.__vkmYandexIsPlaylistReady ? window.__vkmYandexIsPlaylistReady() : false") as? Bool, ready {
                 try? await Task.sleep(nanoseconds: 400_000_000)
+                if Task.isCancelled { return false }
                 VKSTLogger.log("YANDEX", "playlist page reloaded & ready")
                 return true
             }
@@ -916,6 +975,24 @@ public final class VKSTYandexSwiftAutomator: NSObject, WKNavigationDelegate, WKU
 
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         VKSTLogger.log("YANDEX_WK", "webContentProcessDidTerminate! phase=\(phaseRaw)")
+        if isRunning {
+            activeRunToken = nil
+            runTask?.cancel()
+            runTask = nil
+            fail("Процесс браузера был завершён системой. Повторите загрузку.")
+        }
+    }
+
+    private static func isAllowedNavigationURL(_ url: URL?) -> Bool {
+        guard let url else { return false }
+        let s = url.absoluteString.lowercased()
+        if s == "about:blank" || s.hasPrefix("about:srcdoc") { return true }
+        guard url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased(), !host.isEmpty else {
+            return false
+        }
+        let allowed = ["yandex.ru", "yandex.net", "yandex.com", "yandex.by", "yandex.kz", "ya.ru", "yastatic.net", "yandex.st"]
+        return allowed.contains { host == $0 || host.hasSuffix("." + $0) }
     }
 
     public func webView(
@@ -924,6 +1001,10 @@ public final class VKSTYandexSwiftAutomator: NSObject, WKNavigationDelegate, WKU
         preferences: WKWebpagePreferences,
         decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
     ) {
+        if !Self.isAllowedNavigationURL(navigationAction.request.url) {
+            decisionHandler(.cancel, preferences)
+            return
+        }
         preferences.preferredContentMode = .desktop
         preferences.allowsContentJavaScript = true
         decisionHandler(.allow, preferences)
@@ -935,7 +1016,7 @@ public final class VKSTYandexSwiftAutomator: NSObject, WKNavigationDelegate, WKU
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
-        if navigationAction.targetFrame == nil {
+        if navigationAction.targetFrame == nil && Self.isAllowedNavigationURL(navigationAction.request.url) {
             webView.load(navigationAction.request)
         }
         return nil

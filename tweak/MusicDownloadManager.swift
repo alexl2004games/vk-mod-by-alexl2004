@@ -56,11 +56,6 @@ struct MusicAlbumMetadata: Equatable {
     let tracks: [AlbumTrackItem]
 }
 
-enum AlbumDownloadState: Equatable {
-    case notDownloaded
-    case partiallyDownloaded(existingCount: Int, missingTracks: [AlbumTrackItem])
-    case alreadyDownloaded(totalCount: Int)
-}
 
 struct MusicDownloadItem: Identifiable, Equatable {
     enum Status: Equatable {
@@ -105,19 +100,34 @@ enum M3U8PlaylistParser {
         case media(segments: [Segment])
     }
 
+    private static let bandwidthRegex = try? NSRegularExpression(pattern: #"BANDWIDTH=(\d+)"#)
+
     static func parse(_ content: String, baseURL: URL) -> ParsedPlaylist {
         let lines = content
             .replacingOccurrences(of: "\r\n", with: "\n")
             .split(separator: "\n", omittingEmptySubsequences: true)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-        // Check for master playlist first (#EXT-X-STREAM-INF).
+        var bestVariantURL: URL?
+        var bestBandwidth = -1
         for (index, line) in lines.enumerated() where line.hasPrefix("#EXT-X-STREAM-INF") {
             let nextIndex = index + 1
             if nextIndex < lines.count, !lines[nextIndex].hasPrefix("#"),
                let variant = URL(string: lines[nextIndex], relativeTo: baseURL)?.absoluteURL {
-                return .master(variantURL: variant)
+                var bw = 0
+                if let rx = bandwidthRegex,
+                   let match = rx.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+                   let bwRange = Range(match.range(at: 1), in: line) {
+                    bw = Int(line[bwRange]) ?? 0
+                }
+                if bestVariantURL == nil || bw > bestBandwidth {
+                    bestBandwidth = bw
+                    bestVariantURL = variant
+                }
             }
+        }
+        if let bestVariantURL {
+            return .master(variantURL: bestVariantURL)
         }
 
         var mediaSequence = 0
@@ -141,18 +151,21 @@ enum M3U8PlaylistParser {
         return .media(segments: segments)
     }
 
+    private static let methodAttrRegex = try? NSRegularExpression(pattern: #"METHOD=("([^"]*)"|([^,]*))"#)
+    private static let uriAttrRegex = try? NSRegularExpression(pattern: #"URI=("([^"]*)"|([^,]*))"#)
+    private static let ivAttrRegex = try? NSRegularExpression(pattern: #"IV=("([^"]*)"|([^,]*))"#)
+
     private static func parseKeyTag(_ line: String, baseURL: URL) -> KeyInfo {
-        let method = extractAttribute("METHOD", from: line) ?? "NONE"
-        let uriString = extractAttribute("URI", from: line)
+        let method = extractAttribute(using: methodAttrRegex, from: line) ?? "NONE"
+        let uriString = extractAttribute(using: uriAttrRegex, from: line)
         let keyURL = uriString.flatMap { URL(string: $0, relativeTo: baseURL)?.absoluteURL }
-        let ivHex = extractAttribute("IV", from: line)
+        let ivHex = extractAttribute(using: ivAttrRegex, from: line)
         let ivData = ivHex.flatMap(parseHexData)
         return KeyInfo(method: method.uppercased(), keyURL: keyURL, iv: ivData)
     }
 
-    private static func extractAttribute(_ name: String, from line: String) -> String? {
-        let pattern = "\(name)=(\"([^\"]*)\"|([^,]*))"
-        guard let regex = try? NSRegularExpression(pattern: pattern),
+    private static func extractAttribute(using regex: NSRegularExpression?, from line: String) -> String? {
+        guard let regex,
               let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) else {
             return nil
         }
@@ -229,13 +242,11 @@ enum AES128Decryptor {
     }
 }
 
-/// Demuxes 188-byte MPEG-TS segments carrying AAC/MPEG audio PES packets (stream_id 0xC0...0xDF) into raw elementary audio.
 enum MPEGTSToAudioDemuxer {
     static func extractAudioPayload(from tsData: Data) -> Data {
         let packetSize = 188
         guard tsData.count >= packetSize else { return Data() }
 
-        // Locate first 0x47 sync byte if offset slightly.
         var offset = 0
         while offset + packetSize <= tsData.count && tsData[offset] != 0x47 {
             offset += 1
@@ -260,7 +271,7 @@ enum MPEGTSToAudioDemuxer {
 
             var payloadOffset = offset + 4
             if adaptationControl == 2 {
-                // Adaptation field only, no payload.
+
                 offset += packetSize
                 continue
             } else if adaptationControl == 3 {
@@ -279,7 +290,7 @@ enum MPEGTSToAudioDemuxer {
             }
 
             if payloadUnitStart && payloadOffset + 9 <= packetEnd {
-                // Look for PES start code prefix 0x00 0x00 0x01 and audio stream ID 0xC0..0xDF.
+
                 if tsData[payloadOffset] == 0x00,
                    tsData[payloadOffset + 1] == 0x00,
                    tsData[payloadOffset + 2] == 0x01 {
@@ -311,6 +322,8 @@ enum FilenameSanitizer {
         #"\s*·\s*ВКонтакте.*$"#
     ].compactMap { try? NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
 
+    private static let invalidCharacters = CharacterSet(charactersIn: "/\\?%*|\"<>:").union(.controlCharacters)
+
     static func cleanAlbumTitle(_ raw: String) -> String {
         var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         for regex in cleanAlbumRegexes {
@@ -322,11 +335,25 @@ enum FilenameSanitizer {
     }
 
     static func makeSafeFilename(_ raw: String, fallback: String = "vk_track") -> String {
-        let invalid = CharacterSet(charactersIn: "/\\?%*|\"<>:")
-        let parts = raw.components(separatedBy: invalid).joined(separator: "_")
-        let trimmed = parts.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return fallback }
-        return String(trimmed.prefix(120))
+        var cleaned = raw.components(separatedBy: invalidCharacters).joined(separator: "_")
+        cleaned = cleaned.replacingOccurrences(of: "..", with: "_")
+        cleaned = cleaned.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
+        guard !cleaned.isEmpty, cleaned != ".", cleaned != ".." else { return fallback }
+        return clampUTF8(cleaned, maxBytes: 220, fallback: fallback)
+    }
+
+    private static func clampUTF8(_ str: String, maxBytes: Int, fallback: String) -> String {
+        if str.utf8.count <= maxBytes { return str }
+        var bytes = 0
+        var endIdx = str.startIndex
+        for idx in str.indices {
+            let charLen = String(str[idx]).utf8.count
+            if bytes + charLen > maxBytes { break }
+            bytes += charLen
+            endIdx = str.index(after: idx)
+        }
+        let result = String(str[..<endIdx]).trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
+        return result.isEmpty ? fallback : result
     }
 }
 
@@ -338,9 +365,6 @@ final class MusicDownloadManager {
         static let saveAsMP3 = "vkm_music_save_as_mp3"
     }
 
-    var currentTrack: MusicTrackMetadata?
-    var isTrackPlaying: Bool = false
-    var currentAlbum: MusicAlbumMetadata?
     var downloads: [MusicDownloadItem] = []
     var selectedFolderName: String
     var activeBatchAlbumTitle: String?
@@ -357,7 +381,13 @@ final class MusicDownloadManager {
 
     private var folderBookmarkData: Data?
     private var activeTasks: [UUID: Task<Void, Never>] = [:]
+    private var lastNotifiedProgress: [UUID: Double] = [:]
     private var activeAlbumTask: Task<Void, Never>?
+    private var activeRetryTask: Task<Void, Never>?
+    private var activeStandaloneTasks: [UUID: Task<Void, Never>] = [:]
+    private var activeStandaloneCount: Int = 0
+    private var standaloneWaiters: [CheckedContinuation<Void, Never>] = []
+    private var activeAlbumToken: UUID?
     private lazy var downloadSession: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.waitsForConnectivity = true
@@ -392,94 +422,6 @@ final class MusicDownloadManager {
         }
     }
 
-    func updateFromJS(_ body: [String: Any]) {
-        let kind = (body["kind"] as? String) ?? "currentTrack"
-        if kind == "playbackState" {
-            let playing = (body["isPlaying"] as? Bool) ?? false
-            if playing && !isTrackPlaying {
-                activatePlaybackAudioSession()
-            }
-            isTrackPlaying = playing
-            return
-        }
-        if kind == "albumContext" {
-            guard let albumDict = body["album"] as? [String: Any],
-                  let rawTracks = albumDict["tracks"] as? [[String: Any]],
-                  !rawTracks.isEmpty else {
-                currentAlbum = nil
-                return
-            }
-            let rawAlbumTitle = (albumDict["title"] as? String) ?? "Альбом VK"
-            let albumTitle = FilenameSanitizer.cleanAlbumTitle(rawAlbumTitle)
-            let albumArtist = (albumDict["artist"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let albumYear = (albumDict["year"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-            let albumGenre = (albumDict["genre"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-            let albumCover = (albumDict["coverURL"] as? String).flatMap { $0.isEmpty ? nil : URL(string: $0) }
-            let tracks: [AlbumTrackItem] = rawTracks.enumerated().compactMap { idx, dict in
-                guard let fullId = dict["fullId"] as? String, !fullId.isEmpty else { return nil }
-                let title = (dict["title"] as? String) ?? "Трек \(idx + 1)"
-                let artist = (dict["artist"] as? String) ?? albumArtist
-                let cover = (dict["coverURL"] as? String).flatMap { $0.isEmpty ? nil : URL(string: $0) } ?? albumCover
-                let trackNum = (dict["trackNumber"] as? Int) ?? (idx + 1)
-                let direct = (dict["directUrl"] as? String).flatMap { $0.isEmpty ? nil : URL(string: $0) }
-                return AlbumTrackItem(
-                    fullId: fullId,
-                    title: title,
-                    artist: artist,
-                    album: albumTitle,
-                    coverURL: cover,
-                    trackNumber: trackNum,
-                    directURL: direct
-                )
-            }
-            let parsed = tracks.isEmpty ? nil : MusicAlbumMetadata(
-                title: albumTitle,
-                artist: albumArtist,
-                year: albumYear,
-                genre: albumGenre,
-                coverURL: albumCover,
-                tracks: tracks
-            )
-            if currentAlbum != parsed {
-                currentAlbum = parsed
-            }
-            return
-        }
-
-        updateTrackFromJS(body)
-    }
-
-    func updateTrackFromJS(_ body: [String: Any]) {
-        guard let urlStr = body["url"] as? String,
-              let url = URL(string: urlStr) else {
-            return
-        }
-        let lowerPath = url.path.lowercased()
-        if lowerPath.hasSuffix(".ts") || lowerPath.hasSuffix(".m4s") || lowerPath.contains("seg-") {
-            return
-        }
-        let title = (body["title"] as? String) ?? ""
-        let artist = (body["artist"] as? String) ?? ""
-        let rawAlbum = (body["album"] as? String).flatMap { $0.isEmpty ? nil : FilenameSanitizer.cleanAlbumTitle($0) }
-        let cover = (body["coverURL"] as? String).flatMap { $0.isEmpty ? nil : URL(string: $0) }
-        let duration = body["duration"] as? String
-        let track = MusicTrackMetadata(
-            title: title,
-            artist: artist,
-            album: rawAlbum ?? currentAlbum?.title,
-            albumArtist: currentAlbum?.artist,
-            year: currentAlbum?.year,
-            genre: currentAlbum?.genre,
-            coverURL: cover ?? currentAlbum?.coverURL,
-            trackNumber: nil,
-            totalTracks: nil,
-            streamURL: url,
-            durationText: duration
-        )
-        if currentTrack != track {
-            currentTrack = track
-        }
-    }
 
     func setDownloadFolder(url: URL) {
         let didStart = url.startAccessingSecurityScopedResource()
@@ -497,31 +439,37 @@ final class MusicDownloadManager {
             UserDefaults.standard.set(bookmark, forKey: Keys.folderBookmark)
             UserDefaults.standard.set(selectedFolderName, forKey: Keys.folderName)
         } catch {
-            // Keep existing folder if bookmark could not be created.
+
         }
     }
 
     func resetToDefaultFolder() {
         folderBookmarkData = nil
-        selectedFolderName = "Файлы → VK Music"
+        selectedFolderName = "Файлы → VK → VK Music"
         UserDefaults.standard.removeObject(forKey: Keys.folderBookmark)
         UserDefaults.standard.removeObject(forKey: Keys.folderName)
     }
 
     func clearFinishedDownloads() {
+        let removedIds = Set(downloads.filter { !$0.status.isActive }.map(\.id))
         downloads.removeAll { !$0.status.isActive }
+        for id in removedIds { lastNotifiedProgress.removeValue(forKey: id) }
         postProgressAndLibraryChanged()
     }
 
     func removeDownload(id: UUID) {
         cancelDownload(id: id)
         downloads.removeAll { $0.id == id }
+        lastNotifiedProgress.removeValue(forKey: id)
         postProgressAndLibraryChanged()
     }
 
     func cancelDownload(id: UUID) {
+        activeStandaloneTasks[id]?.cancel()
+        activeStandaloneTasks.removeValue(forKey: id)
         activeTasks[id]?.cancel()
         activeTasks.removeValue(forKey: id)
+        lastNotifiedProgress.removeValue(forKey: id)
         if let idx = downloads.firstIndex(where: { $0.id == id }), downloads[idx].status.isActive {
             downloads[idx].status = .cancelled
         }
@@ -531,24 +479,57 @@ final class MusicDownloadManager {
     func cancelAllDownloads() {
         activeAlbumTask?.cancel()
         activeAlbumTask = nil
+        activeRetryTask?.cancel()
+        activeRetryTask = nil
+        activeAlbumToken = nil
         activeBatchAlbumTitle = nil
         activeBatchAlbumKey = nil
         activeBatchTotal = 0
         activeBatchCompleted = 0
+        for (_, task) in activeStandaloneTasks {
+            task.cancel()
+        }
+        activeStandaloneTasks.removeAll()
         for (_, task) in activeTasks {
             task.cancel()
         }
         activeTasks.removeAll()
+        lastNotifiedProgress.removeAll()
+        let waiters = standaloneWaiters
+        standaloneWaiters.removeAll()
+        for w in waiters { w.resume() }
         for idx in downloads.indices where downloads[idx].status.isActive {
             downloads[idx].status = .cancelled
         }
         postProgressAndLibraryChanged()
     }
 
+    private func acquireStandaloneSlot() async {
+        while activeStandaloneCount >= 3 && !Task.isCancelled {
+            await withCheckedContinuation { continuation in
+                standaloneWaiters.append(continuation)
+            }
+        }
+        if !Task.isCancelled {
+            activeStandaloneCount += 1
+        }
+    }
+
+    private func releaseStandaloneSlot() {
+        if activeStandaloneCount > 0 {
+            activeStandaloneCount -= 1
+        }
+        if !standaloneWaiters.isEmpty {
+            let next = standaloneWaiters.removeFirst()
+            next.resume()
+        }
+    }
+
     func retryDownload(id: UUID, userAgent: String?) {
         guard let existing = downloads.first(where: { $0.id == id }),
               let track = existing.track else { return }
         downloads.removeAll { $0.id == id }
+        lastNotifiedProgress.removeValue(forKey: id)
         postProgressAndLibraryChanged()
         download(track: track, subfolderName: existing.subfolderName, userAgent: userAgent)
     }
@@ -564,9 +545,12 @@ final class MusicDownloadManager {
         guard !retryable.isEmpty else { return }
         let ids = Set(retryable.map(\.id))
         downloads.removeAll { ids.contains($0.id) }
+        for id in ids { lastNotifiedProgress.removeValue(forKey: id) }
         postProgressAndLibraryChanged()
-        Task {
+        activeRetryTask?.cancel()
+        activeRetryTask = Task {
             for item in retryable {
+                guard !Task.isCancelled else { break }
                 guard let track = item.track else { continue }
                 _ = await startTrackedDownload(
                     track: track,
@@ -577,22 +561,12 @@ final class MusicDownloadManager {
                 )
                 postProgressAndLibraryChanged()
             }
-        }
-    }
-
-    private func activatePlaybackAudioSession() {
-        do {
-            let session = AVAudioSession.sharedInstance()
-            if session.category != .playback {
-                try session.setCategory(.playback, mode: .default)
+            if !Task.isCancelled {
+                activeRetryTask = nil
             }
-            try session.setActive(true)
-        } catch {
-            // Non-fatal; playback continues in foreground.
         }
     }
 
-    /// Returns the set of track `fullId`s that already exist in the album's destination folder.
     func existingTrackIds(in album: MusicAlbumMetadata) -> Set<String> {
         let cleanTitle = FilenameSanitizer.cleanAlbumTitle(album.title)
         let folderName = FilenameSanitizer.makeSafeFilename(cleanTitle, fallback: "VK Album")
@@ -617,19 +591,6 @@ final class MusicDownloadManager {
         }
     }
 
-    /// Inspects the destination folder to check whether an album is already fully or partially downloaded.
-    func inspectAlbumDownloadState(_ album: MusicAlbumMetadata) -> AlbumDownloadState {
-        let existing = existingTrackIds(in: album)
-        if existing.isEmpty {
-            return .notDownloaded
-        }
-        let missing = album.tracks.filter { !existing.contains($0.fullId) }
-        if missing.isEmpty {
-            return .alreadyDownloaded(totalCount: album.tracks.count)
-        }
-        return .partiallyDownloaded(existingCount: existing.count, missingTracks: missing)
-    }
-
     func downloadAlbum(
         _ album: MusicAlbumMetadata,
         albumKey: String = "",
@@ -647,6 +608,8 @@ final class MusicDownloadManager {
         VKSTLogger.log("DOWNLOAD", "album start '\(cleanTitle)' tracks=\(targetTracks.count) existing=\(existingIds.count) resolvedURLs=\(resolvedURLs.count)")
 
         activeAlbumTask?.cancel()
+        let token = UUID()
+        activeAlbumToken = token
         completedAlbumKeys.remove(key)
         activeBatchAlbumTitle = cleanTitle
         activeBatchAlbumKey = key
@@ -659,16 +622,19 @@ final class MusicDownloadManager {
             var failedCount = 0
             defer {
                 VKSTLogger.log("DOWNLOAD", "album finish '\(cleanTitle)' completed=\(activeBatchCompleted)/\(targetTracks.count) failed=\(failedCount) cancelled=\(Task.isCancelled)")
-                if !Task.isCancelled && failedCount == 0 && activeBatchCompleted >= targetTracks.count && targetTracks.count > 0 {
-                    completedAlbumKeys.insert(key)
+                if activeAlbumToken == token {
+                    if !Task.isCancelled && failedCount == 0 && activeBatchCompleted >= targetTracks.count && targetTracks.count > 0 {
+                        completedAlbumKeys.insert(key)
+                    }
+                    if activeBatchAlbumKey == key {
+                        activeBatchAlbumTitle = nil
+                        activeBatchAlbumKey = nil
+                        activeBatchTotal = 0
+                        activeBatchCompleted = 0
+                    }
+                    activeAlbumTask = nil
+                    activeAlbumToken = nil
                 }
-                if activeBatchAlbumKey == key {
-                    activeBatchAlbumTitle = nil
-                    activeBatchAlbumKey = nil
-                    activeBatchTotal = 0
-                    activeBatchCompleted = 0
-                }
-                activeAlbumTask = nil
                 BackgroundTransferKeeper.shared.end()
                 postProgressAndLibraryChanged()
             }
@@ -676,8 +642,9 @@ final class MusicDownloadManager {
             var albumCoverData: Data?
             if let coverURL = album.coverURL {
                 if let data = await fetchArtworkData(from: coverURL, userAgent: userAgent) {
-                    artworkByURL[coverURL] = data
-                    albumCoverData = data
+                    let normalized = Self.normalizeArtworkJPEG(data)
+                    artworkByURL[coverURL] = normalized
+                    albumCoverData = normalized
                     saveAlbumCoverImage(data, intoSubfolder: folderName, overwrite: overwriteExisting)
                 }
             }
@@ -691,7 +658,7 @@ final class MusicDownloadManager {
                 }
                 let baseKey = trackItem.fullId.split(separator: "_").prefix(2).joined(separator: "_")
                 let urlString = resolvedURLs[trackItem.fullId] ?? resolvedURLs[baseKey] ?? trackItem.directURL?.absoluteString
-                guard let urlString, let streamURL = URL(string: urlString) else {
+                guard let urlString, let streamURL = URL(string: urlString), Self.isValidHTTPSURL(streamURL) else {
                     failedCount += 1
                     VKSTLogger.log("DOWNLOAD", "missing URL for #\(trackItem.trackNumber) '\(trackItem.title)' id=\(trackItem.fullId)")
                     let failed = MusicDownloadItem(
@@ -712,10 +679,11 @@ final class MusicDownloadManager {
                     if let cached = artworkByURL[trackCoverURL] {
                         trackArt = cached
                     } else if let fetched = await fetchArtworkData(from: trackCoverURL, userAgent: userAgent) {
-                        artworkByURL[trackCoverURL] = fetched
-                        trackArt = fetched
+                        let normalized = Self.normalizeArtworkJPEG(fetched)
+                        artworkByURL[trackCoverURL] = normalized
+                        trackArt = normalized
                         if albumCoverData == nil {
-                            albumCoverData = fetched
+                            albumCoverData = normalized
                             saveAlbumCoverImage(fetched, intoSubfolder: folderName, overwrite: overwriteExisting)
                         }
                     } else {
@@ -756,26 +724,6 @@ final class MusicDownloadManager {
     }
 
     func download(track: MusicTrackMetadata, subfolderName: String? = nil, overwriteExisting: Bool = false, userAgent: String?) {
-        Task {
-            await startTrackedDownload(
-                track: track,
-                subfolderName: subfolderName,
-                prefetchedArtwork: nil,
-                overwriteExisting: overwriteExisting,
-                userAgent: userAgent
-            )
-            postProgressAndLibraryChanged()
-        }
-    }
-
-    @discardableResult
-    private func startTrackedDownload(
-        track: MusicTrackMetadata,
-        subfolderName: String?,
-        prefetchedArtwork: Data?,
-        overwriteExisting: Bool,
-        userAgent: String?
-    ) async -> Bool {
         let prefix = track.trackNumber.map { String(format: "%02d - ", $0) } ?? ""
         let fileDisplayName = prefix + track.displayTitle
         let item = MusicDownloadItem(
@@ -784,10 +732,65 @@ final class MusicDownloadManager {
             track: track,
             subfolderName: subfolderName,
             startedAt: Date(),
-            status: .downloading(0.05)
+            status: .downloading(0.01)
         )
-        downloads.insert(item, at: 0)
         let itemId = item.id
+        downloads.insert(item, at: 0)
+        lastNotifiedProgress[itemId] = 0.01
+        postProgressAndLibraryChanged()
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.acquireStandaloneSlot()
+            defer {
+                self.releaseStandaloneSlot()
+                self.activeStandaloneTasks.removeValue(forKey: itemId)
+            }
+            if Task.isCancelled {
+                self.updateStatus(id: itemId, status: .cancelled)
+                self.postProgressAndLibraryChanged()
+                return
+            }
+            await self.startTrackedDownload(
+                track: track,
+                subfolderName: subfolderName,
+                prefetchedArtwork: nil,
+                overwriteExisting: overwriteExisting,
+                userAgent: userAgent,
+                existingItemId: itemId
+            )
+            self.postProgressAndLibraryChanged()
+        }
+        activeStandaloneTasks[itemId] = task
+    }
+
+    @discardableResult
+    private func startTrackedDownload(
+        track: MusicTrackMetadata,
+        subfolderName: String?,
+        prefetchedArtwork: Data?,
+        overwriteExisting: Bool,
+        userAgent: String?,
+        existingItemId: UUID? = nil
+    ) async -> Bool {
+        let prefix = track.trackNumber.map { String(format: "%02d - ", $0) } ?? ""
+        let fileDisplayName = prefix + track.displayTitle
+        let itemId: UUID
+        if let existingItemId {
+            itemId = existingItemId
+            updateStatus(id: itemId, status: .downloading(0.05))
+        } else {
+            let item = MusicDownloadItem(
+                displayName: fileDisplayName,
+                subtitle: subfolderName ?? selectedFolderName,
+                track: track,
+                subfolderName: subfolderName,
+                startedAt: Date(),
+                status: .downloading(0.05)
+            )
+            downloads.insert(item, at: 0)
+            itemId = item.id
+            lastNotifiedProgress[itemId] = 0.05
+        }
         BackgroundTransferKeeper.shared.begin()
         defer { BackgroundTransferKeeper.shared.end() }
 
@@ -805,7 +808,11 @@ final class MusicDownloadManager {
             activeTasks.removeValue(forKey: itemId)
         }
         activeTasks[itemId] = task
-        await task.value
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
         return succeeded
     }
 
@@ -818,6 +825,11 @@ final class MusicDownloadManager {
         overwriteExisting: Bool,
         userAgent: String?
     ) async -> Bool {
+        guard Self.isValidHTTPSURL(track.streamURL) else {
+            updateStatus(id: itemId, status: .failed("Некорректный адрес потока"))
+            return false
+        }
+
         let cookies = await fetchCookies(for: track.streamURL)
         if Task.isCancelled {
             updateStatus(id: itemId, status: .cancelled)
@@ -828,7 +840,11 @@ final class MusicDownloadManager {
         if let prefetchedArtwork {
             artworkData = prefetchedArtwork
         } else if let coverURL = track.coverURL {
-            artworkData = await fetchArtworkData(from: coverURL, userAgent: userAgent)
+            if let fetched = await fetchArtworkData(from: coverURL, userAgent: userAgent) {
+                artworkData = Self.normalizeArtworkJPEG(fetched)
+            } else {
+                artworkData = nil
+            }
         } else {
             artworkData = nil
         }
@@ -875,6 +891,7 @@ final class MusicDownloadManager {
     }
 
     private func fetchArtworkData(from url: URL, userAgent: String?) async -> Data? {
+        guard Self.isValidHTTPSURL(url) else { return nil }
         var req = URLRequest(url: url)
         if let userAgent { req.setValue(userAgent, forHTTPHeaderField: "User-Agent") }
         guard let (data, resp) = try? await downloadSession.data(for: req),
@@ -885,28 +902,67 @@ final class MusicDownloadManager {
         return data
     }
 
+    private static func normalizeArtworkJPEG(_ data: Data) -> Data {
+        if data.starts(with: [0xFF, 0xD8]) { return data }
+        return UIImage(data: data)?.jpegData(compressionQuality: 0.92) ?? data
+    }
+
     private func updateStatus(id: UUID, status: MusicDownloadItem.Status) {
         guard let idx = downloads.firstIndex(where: { $0.id == id }) else { return }
-        var shouldNotify = true
         if case let .downloading(newProg) = status {
             switch downloads[idx].status {
             case .converting, .completed, .cancelled, .failed:
                 return
-            case let .downloading(oldProg):
-                shouldNotify = (newProg - oldProg >= 0.08) || (newProg >= 0.95)
+            case .downloading(let curProg):
+                let clamped = max(curProg, newProg)
+                let last = lastNotifiedProgress[id] ?? 0.0
+                let shouldNotify = (clamped - last >= 0.05) || (clamped >= 0.95 && last < 0.95)
+                if !shouldNotify {
+                    return
+                }
+                lastNotifiedProgress[id] = clamped
+                downloads[idx].status = .downloading(clamped)
+                NotificationCenter.default.post(name: Notification.Name("VKSTMusicDownloadProgressNotification"), object: nil)
+                return
             }
+        } else {
+            lastNotifiedProgress.removeValue(forKey: id)
         }
         downloads[idx].status = status
-        if shouldNotify {
-            NotificationCenter.default.post(name: Notification.Name("VKSTMusicDownloadProgressNotification"), object: nil)
+        NotificationCenter.default.post(name: Notification.Name("VKSTMusicDownloadProgressNotification"), object: nil)
+    }
+
+    private static let allowedCookieDomains = [
+        "vk.com", "vk.ru", "vk.me", "userapi.com",
+        "vkuseraudio.net", "vkuseraudio.com", "vk-cdn.net", "vk-cdn.me"
+    ]
+
+    private static func isValidHTTPSURL(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), scheme == "https",
+              let host = url.host?.lowercased(), !host.isEmpty else {
+            return false
         }
+        if host == "localhost" || host == "127.0.0.1" || host == "::1" || host.hasSuffix(".local") || host.hasPrefix("10.") || host.hasPrefix("192.168.") || host.hasPrefix("169.254.") {
+            return false
+        }
+        return true
+    }
+
+    private static func isTrustedAudioHost(_ host: String) -> Bool {
+        let lower = host.lowercased()
+        for allowed in allowedCookieDomains {
+            if lower == allowed || lower.hasSuffix("." + allowed) { return true }
+        }
+        return false
     }
 
     private func fetchCookies(for url: URL) async -> [HTTPCookie] {
-        await withCheckedContinuation { continuation in
+        guard let host = url.host?.lowercased(), Self.isTrustedAudioHost(host) else {
+            return []
+        }
+        return await withCheckedContinuation { continuation in
             WKWebsiteDataStore.default().httpCookieStore.getAllCookies { cookies in
                 let relevant = cookies.filter { cookie in
-                    guard let host = url.host?.lowercased() else { return false }
                     let domain = cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
                     return host == domain || host.hasSuffix("." + domain)
                 }
@@ -934,34 +990,45 @@ final class MusicDownloadManager {
             if let userAgent {
                 req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
             }
-            req.setValue("https://m.vk.com/", forHTTPHeaderField: "Referer")
-            if !cookies.isEmpty {
-                let cookieHeader = HTTPCookie.requestHeaderFields(with: cookies)
-                for (k, v) in cookieHeader {
-                    req.setValue(v, forHTTPHeaderField: k)
+            if let targetHost = target.host?.lowercased(), Self.isTrustedAudioHost(targetHost) {
+                req.setValue("https://m.vk.com/", forHTTPHeaderField: "Referer")
+                if !cookies.isEmpty {
+                    let matching = cookies.filter { cookie in
+                        let domain = cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+                        return targetHost == domain || targetHost.hasSuffix("." + domain)
+                    }
+                    if !matching.isEmpty {
+                        let cookieHeader = HTTPCookie.requestHeaderFields(with: matching)
+                        for (k, v) in cookieHeader {
+                            req.setValue(v, forHTTPHeaderField: k)
+                        }
+                    }
                 }
             }
             return req
         }
 
         if ext == "mp3" || ext == "m4a" || ext == "aac" {
-            let (data, response) = try await session.data(for: makeRequest(for: url))
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode), !data.isEmpty else {
+            let (downloadedTmp, response) = try await session.download(for: makeRequest(for: url))
+            defer { try? FileManager.default.removeItem(at: downloadedTmp) }
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 throw NSError(domain: "VKMusic", code: 1, userInfo: [NSLocalizedDescriptionKey: "Не удалось скачать аудиофайл"])
+            }
+            let attrs = try? FileManager.default.attributesOfItem(atPath: downloadedTmp.path)
+            let fileSize = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+            guard fileSize > 0 else {
+                throw NSError(domain: "VKMusic", code: 1, userInfo: [NSLocalizedDescriptionKey: "Получен пустой аудиофайл"])
             }
             onProgress(0.95)
             let out = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).\(ext)")
             if ext == "mp3" {
-                let body = Self.stripLeadingID3v2(from: data)
-                let tagged = ID3v2TagBuilder.buildTag(for: track, artworkData: artworkData) + body
-                try tagged.write(to: out, options: .atomic)
+                try Self.writeMP3WithID3Tag(to: out, sourceAudioURL: downloadedTmp, track: track, artworkData: artworkData, stripExistingID3: true)
             } else {
-                try data.write(to: out, options: .atomic)
+                try FileManager.default.moveItem(at: downloadedTmp, to: out)
             }
             return out
         }
 
-        // Handle HLS .m3u8 playlist
         var playlistURL = url
         var (manifestData, manifestResp) = try await session.data(for: makeRequest(for: playlistURL))
         guard let manifestHTTP = manifestResp as? HTTPURLResponse, (200..<300).contains(manifestHTTP.statusCode),
@@ -971,9 +1038,13 @@ final class MusicDownloadManager {
 
         var parsed = M3U8PlaylistParser.parse(manifestText, baseURL: playlistURL)
         if case let .master(variantURL) = parsed {
+            guard Self.isValidHTTPSURL(variantURL) else {
+                throw NSError(domain: "VKMusic", code: 3, userInfo: [NSLocalizedDescriptionKey: "Небезопасный адрес варианта .m3u8"])
+            }
             playlistURL = variantURL
             (manifestData, manifestResp) = try await session.data(for: makeRequest(for: playlistURL))
-            guard let variantText = String(data: manifestData, encoding: .utf8) else {
+            guard let varHTTP = manifestResp as? HTTPURLResponse, (200..<300).contains(varHTTP.statusCode),
+                  let variantText = String(data: manifestData, encoding: .utf8) else {
                 throw NSError(domain: "VKMusic", code: 3, userInfo: [NSLocalizedDescriptionKey: "Некорректный вариант .m3u8"])
             }
             parsed = M3U8PlaylistParser.parse(variantText, baseURL: playlistURL)
@@ -983,25 +1054,58 @@ final class MusicDownloadManager {
             throw NSError(domain: "VKMusic", code: 4, userInfo: [NSLocalizedDescriptionKey: "В плейлисте нет аудиосегментов (возможно, DRM)"])
         }
 
+        let fm = FileManager.default
+        let streamTmpURL = fm.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).raw")
+        fm.createFile(atPath: streamTmpURL.path, contents: nil)
+        let writeHandle = try FileHandle(forWritingTo: streamTmpURL)
+        var keepStreamTmp = false
+        defer {
+            try? writeHandle.close()
+            if !keepStreamTmp {
+                try? fm.removeItem(at: streamTmpURL)
+            }
+        }
+
         var keyCache: [URL: Data] = [:]
-        var demuxedAudio = Data()
+        var headerSample = Data()
+        var totalBytesWritten = 0
 
         for (index, segment) in segments.enumerated() {
             try Task.checkCancellation()
-            var (segData, segResp) = try await session.data(for: makeRequest(for: segment.url))
-            guard let segHTTP = segResp as? HTTPURLResponse, (200..<300).contains(segHTTP.statusCode) else {
+            guard Self.isValidHTTPSURL(segment.url) else {
+                throw NSError(domain: "VKMusic", code: 5, userInfo: [NSLocalizedDescriptionKey: "Некорректный URL сегмента \(index + 1)"])
+            }
+            var segData = Data()
+            var segOK = false
+            for attempt in 1...3 {
+                try Task.checkCancellation()
+                if let (d, r) = try? await session.data(for: makeRequest(for: segment.url)),
+                   let h = r as? HTTPURLResponse, (200..<300).contains(h.statusCode), !d.isEmpty {
+                    segData = d
+                    segOK = true
+                    break
+                }
+                if attempt < 3 {
+                    try await Task.sleep(nanoseconds: UInt64(attempt) * 300_000_000)
+                }
+            }
+            guard segOK else {
                 throw NSError(domain: "VKMusic", code: 5, userInfo: [NSLocalizedDescriptionKey: "Ошибка загрузки сегмента \(index + 1)"])
             }
 
             if let keyInfo = segment.key, keyInfo.method != "NONE" {
-                guard keyInfo.method == "AES-128", let keyURL = keyInfo.keyURL else {
+                guard keyInfo.method == "AES-128", let keyURL = keyInfo.keyURL, Self.isValidHTTPSURL(keyURL) else {
                     throw NSError(domain: "VKMusic", code: 6, userInfo: [NSLocalizedDescriptionKey: "Поток защищён неподдерживаемым типом шифрования (\(keyInfo.method))"])
                 }
                 let keyData: Data
                 if let cached = keyCache[keyURL] {
                     keyData = cached
                 } else {
-                    let (fetchedKey, _) = try await session.data(for: makeRequest(for: keyURL))
+                    let (fetchedKey, keyResp) = try await session.data(for: makeRequest(for: keyURL))
+                    guard let keyHTTP = keyResp as? HTTPURLResponse, (200..<300).contains(keyHTTP.statusCode),
+                          fetchedKey.count == kCCKeySizeAES128 else {
+                        throw NSError(domain: "VKMusic", code: 7, userInfo: [NSLocalizedDescriptionKey: "Некорректный ключ расшифровки"])
+                    }
                     keyCache[keyURL] = fetchedKey
                     keyData = fetchedKey
                 }
@@ -1012,39 +1116,54 @@ final class MusicDownloadManager {
                 segData = decrypted
             }
 
+            let outChunk: Data
             if segment.url.pathExtension.lowercased() == "ts" || (segData.first == 0x47 && segData.count >= 188) {
                 let extracted = MPEGTSToAudioDemuxer.extractAudioPayload(from: segData)
                 let rawChunk = extracted.isEmpty ? segData : extracted
-                demuxedAudio.append(Self.stripLeadingID3v2(from: rawChunk))
+                outChunk = Self.stripLeadingID3v2(from: rawChunk)
             } else {
-                demuxedAudio.append(Self.stripLeadingID3v2(from: segData))
+                outChunk = Self.stripLeadingID3v2(from: segData)
+            }
+
+            if !outChunk.isEmpty {
+                try writeHandle.write(contentsOf: outChunk)
+                totalBytesWritten += outChunk.count
+                if headerSample.count < 2048 {
+                    let need = 2048 - headerSample.count
+                    headerSample.append(outChunk.prefix(need))
+                }
             }
 
             let fraction = min(0.98, Double(index + 1) / Double(segments.count))
             onProgress(fraction)
         }
 
-        guard !demuxedAudio.isEmpty else {
+        try writeHandle.close()
+        guard totalBytesWritten > 0 else {
             throw NSError(domain: "VKMusic", code: 8, userInfo: [NSLocalizedDescriptionKey: "Получен пустой аудиопоток"])
         }
 
-        let elementaryExt = Self.detectElementaryAudioExtension(from: demuxedAudio)
+        let elementaryExt = Self.detectElementaryAudioExtension(from: headerSample)
+        let rawAudioURL = fm.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).\(elementaryExt)")
+        try fm.moveItem(at: streamTmpURL, to: rawAudioURL)
+        keepStreamTmp = true
+
         if saveAsMP3 && elementaryExt == "mp3" {
-            let mp3URL = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp3")
-            try Self.writeMP3WithID3Tag(to: mp3URL, audioData: demuxedAudio, track: track, artworkData: artworkData)
+            let mp3URL = fm.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp3")
+            defer { try? fm.removeItem(at: rawAudioURL) }
+            try Self.writeMP3WithID3Tag(to: mp3URL, sourceAudioURL: rawAudioURL, track: track, artworkData: artworkData)
             return mp3URL
         }
 
-        let rawAudioURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).\(elementaryExt)")
-        try demuxedAudio.write(to: rawAudioURL, options: .atomic)
-
-        // Convert raw MP3/AAC stream to clean .m4a container with full ID3/iTunes metadata & cover art.
-        let m4aURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).m4a")
+        let m4aURL = fm.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).m4a")
         let asset = AVURLAsset(url: rawAudioURL)
         if let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) {
             exporter.metadata = Self.buildMetadataItems(for: track, artworkData: artworkData)
+            var exportOK = false
             if #available(iOS 18.0, *) {
-                try? await exporter.export(to: m4aURL, as: .m4a)
+                if (try? await exporter.export(to: m4aURL, as: .m4a)) != nil {
+                    exportOK = true
+                }
             } else {
                 exporter.outputURL = m4aURL
                 exporter.outputFileType = .m4a
@@ -1053,29 +1172,50 @@ final class MusicDownloadManager {
                         continuation.resume()
                     }
                 }
+                exportOK = (exporter.status == .completed)
             }
-            if FileManager.default.fileExists(atPath: m4aURL.path) {
-                try? FileManager.default.removeItem(at: rawAudioURL)
+            if exportOK && fm.fileExists(atPath: m4aURL.path) {
+                try? fm.removeItem(at: rawAudioURL)
                 return m4aURL
             }
+            try? fm.removeItem(at: m4aURL)
         }
 
         return rawAudioURL
     }
 
-    /// Streams ID3v2 tag and audio payload directly to disk without duplicating the audio buffer in RAM.
-    private static func writeMP3WithID3Tag(to url: URL, audioData: Data, track: MusicTrackMetadata, artworkData: Data?) throws {
+    private static func writeMP3WithID3Tag(to url: URL, sourceAudioURL: URL, track: MusicTrackMetadata, artworkData: Data?, stripExistingID3: Bool = false) throws {
         let tag = ID3v2TagBuilder.buildTag(for: track, artworkData: artworkData)
         FileManager.default.createFile(atPath: url.path, contents: nil)
-        let handle = try FileHandle(forWritingTo: url)
-        defer { try? handle.close() }
-        if !tag.isEmpty {
-            try handle.write(contentsOf: tag)
+        let writeHandle = try FileHandle(forWritingTo: url)
+        let readHandle = try FileHandle(forReadingFrom: sourceAudioURL)
+        defer {
+            try? writeHandle.close()
+            try? readHandle.close()
         }
-        try handle.write(contentsOf: audioData)
+        if stripExistingID3 {
+            if let hdr = try readHandle.read(upToCount: 10), hdr.count == 10,
+               hdr[0] == 0x49, hdr[1] == 0x44, hdr[2] == 0x33 {
+                let b6 = Int(hdr[6] & 0x7F)
+                let b7 = Int(hdr[7] & 0x7F)
+                let b8 = Int(hdr[8] & 0x7F)
+                let b9 = Int(hdr[9] & 0x7F)
+                let skipBytes = UInt64(10 + ((b6 << 21) | (b7 << 14) | (b8 << 7) | b9))
+                try readHandle.seek(toOffset: skipBytes)
+            } else {
+                try readHandle.seek(toOffset: 0)
+            }
+        }
+        if !tag.isEmpty {
+            try writeHandle.write(contentsOf: tag)
+        }
+        while true {
+            let chunk = try readHandle.read(upToCount: 262144) ?? Data()
+            if chunk.isEmpty { break }
+            try writeHandle.write(contentsOf: chunk)
+        }
     }
 
-    /// Strips leading ID3v2 tags from individual HLS segments so concatenated MP3/AAC frames keep accurate full duration.
     private static func stripLeadingID3v2(from data: Data) -> Data {
         guard data.count >= 10,
               data[data.startIndex] == 0x49,
@@ -1093,19 +1233,21 @@ final class MusicDownloadManager {
         return data.subdata(in: (data.startIndex + totalHeader)..<data.endIndex)
     }
 
-    /// Detects whether demuxed HLS audio is MP3 (MPEG Layer III) or ADTS AAC so AVURLAsset parses full duration cleanly.
     private static func detectElementaryAudioExtension(from data: Data) -> String {
         let limit = min(data.count - 1, 2048)
         guard limit > 0 else { return "aac" }
         for i in 0..<limit {
             let b0 = data[data.startIndex + i]
             let b1 = data[data.startIndex + i + 1]
+            if b0 == 0xFF && (b1 & 0xF6) == 0xF0 {
+                return "aac"
+            }
             if b0 == 0xFF && (b1 & 0xE0) == 0xE0 {
                 let layerBits = (b1 >> 1) & 0x03
-                if layerBits == 0x01 { // Layer III (MP3)
+                if layerBits == 0x01 {
                     return "mp3"
                 }
-                if layerBits == 0x00 { // ADTS AAC
+                if layerBits == 0x00 {
                     return "aac"
                 }
             }
@@ -1147,12 +1289,14 @@ final class MusicDownloadManager {
         }
 
         if let artworkData, !artworkData.isEmpty {
-            let normalized = UIImage(data: artworkData)?.jpegData(compressionQuality: 0.92) ?? artworkData
+            let isPNG = artworkData.starts(with: [0x89, 0x50, 0x4E, 0x47])
+            let isJPEG = artworkData.starts(with: [0xFF, 0xD8])
+            let normalized = (isPNG || isJPEG) ? artworkData : (UIImage(data: artworkData)?.jpegData(compressionQuality: 0.92) ?? artworkData)
             let artItem = AVMutableMetadataItem()
             artItem.identifier = .commonIdentifierArtwork
             artItem.value = normalized as NSData
-            let isPNG = normalized.starts(with: [0x89, 0x50, 0x4E, 0x47])
-            artItem.dataType = (isPNG ? kCMMetadataBaseDataType_PNG : kCMMetadataBaseDataType_JPEG) as String
+            let outPNG = normalized.starts(with: [0x89, 0x50, 0x4E, 0x47])
+            artItem.dataType = (outPNG ? kCMMetadataBaseDataType_PNG : kCMMetadataBaseDataType_JPEG) as String
             items.append(artItem)
         }
 
@@ -1195,73 +1339,6 @@ final class MusicDownloadManager {
         return try body(rootFolder)
     }
 
-    func listDownloadedAlbums() -> [DownloadedAlbumFolder] {
-        let audioExts: Set<String> = ["mp3", "m4a", "aac"]
-        return withResolvedRootFolder { rootFolder in
-            let fm = FileManager.default
-            guard let entries = try? fm.contentsOfDirectory(
-                at: rootFolder,
-                includingPropertiesForKeys: [.isDirectoryKey],
-                options: [.skipsHiddenFiles]
-            ) else {
-                return []
-            }
-
-            var albums: [DownloadedAlbumFolder] = []
-            var looseAudio: [URL] = []
-
-            for entry in entries {
-                let isDir = (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-                if isDir {
-                    guard let children = try? fm.contentsOfDirectory(
-                        at: entry,
-                        includingPropertiesForKeys: nil,
-                        options: [.skipsHiddenFiles]
-                    ) else { continue }
-                    let audio = children
-                        .filter { audioExts.contains($0.pathExtension.lowercased()) }
-                        .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-                    guard !audio.isEmpty else { continue }
-                    let cover = children.first {
-                        let lower = $0.lastPathComponent.lowercased()
-                        return lower == "cover.jpg" || lower == "cover.jpeg" || lower == "cover.png"
-                    }
-                    albums.append(
-                        DownloadedAlbumFolder(
-                            id: entry.path,
-                            name: entry.lastPathComponent,
-                            folderURL: entry,
-                            audioFiles: audio,
-                            coverURL: cover
-                        )
-                    )
-                } else if audioExts.contains(entry.pathExtension.lowercased()) {
-                    looseAudio.append(entry)
-                }
-            }
-
-            albums.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-            if !looseAudio.isEmpty {
-                looseAudio.sort { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-                albums.append(
-                    DownloadedAlbumFolder(
-                        id: rootFolder.path,
-                        name: "Отдельные треки",
-                        folderURL: rootFolder,
-                        audioFiles: looseAudio,
-                        coverURL: nil
-                    )
-                )
-            }
-            return albums
-        }
-    }
-
-    func readFileData(at fileURL: URL) -> Data? {
-        withResolvedRootFolder { _ in
-            try? Data(contentsOf: fileURL)
-        }
-    }
 
     private func saveAlbumCoverImage(_ data: Data, intoSubfolder subfolderName: String, overwrite: Bool) {
         guard !data.isEmpty else { return }
@@ -1289,6 +1366,7 @@ final class MusicDownloadManager {
     ) async throws -> URL {
         defer { try? FileManager.default.removeItem(at: tempSourceURL) }
         let ext = tempSourceURL.pathExtension.isEmpty ? "m4a" : tempSourceURL.pathExtension
+        let safeBase = FilenameSanitizer.makeSafeFilename(baseName)
 
         return try withResolvedRootFolder { rootFolder in
             let targetFolder: URL
@@ -1301,17 +1379,21 @@ final class MusicDownloadManager {
                 targetFolder = rootFolder
             }
 
-            var candidate = targetFolder.appendingPathComponent("\(baseName).\(ext)")
+            var candidate = targetFolder.appendingPathComponent("\(safeBase).\(ext)")
             if !overwriteExisting {
                 var suffix = 2
                 while FileManager.default.fileExists(atPath: candidate.path) {
-                    candidate = targetFolder.appendingPathComponent("\(baseName) (\(suffix)).\(ext)")
+                    candidate = targetFolder.appendingPathComponent("\(safeBase) (\(suffix)).\(ext)")
                     suffix += 1
                 }
             }
 
             if FileManager.default.fileExists(atPath: candidate.path) {
-                try FileManager.default.removeItem(at: candidate)
+                let staged = targetFolder.appendingPathComponent(".\(UUID().uuidString).tmp")
+                defer { try? FileManager.default.removeItem(at: staged) }
+                try FileManager.default.copyItem(at: tempSourceURL, to: staged)
+                _ = try FileManager.default.replaceItemAt(candidate, withItemAt: staged)
+                return candidate
             }
             try FileManager.default.copyItem(at: tempSourceURL, to: candidate)
             return candidate
@@ -1319,7 +1401,6 @@ final class MusicDownloadManager {
     }
 }
 
-/// Pure-Swift ID3v2.3 tag builder so MP3 files carry full Unicode metadata and JPEG cover art (compatible with Yandex Music).
 enum ID3v2TagBuilder {
     static func buildTag(for track: MusicTrackMetadata, artworkData: Data?) -> Data {
         var frames = Data()
@@ -1328,7 +1409,7 @@ enum ID3v2TagBuilder {
             guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty,
                   let idData = id.data(using: .ascii), idData.count == 4,
                   let utf16 = trimmed.data(using: .utf16LittleEndian) else { return }
-            var payload = Data([0x01, 0xFF, 0xFE]) // UTF-16 with BOM
+            var payload = Data([0x01, 0xFF, 0xFE])
             payload.append(utf16)
             frames.append(makeFrame(id: idData, payload: payload))
         }
@@ -1349,18 +1430,18 @@ enum ID3v2TagBuilder {
            let idData = "APIC".data(using: .ascii) {
             let isJPEG = artworkData.starts(with: [0xFF, 0xD8])
             let jpeg = isJPEG ? artworkData : (UIImage(data: artworkData)?.jpegData(compressionQuality: 0.94) ?? artworkData)
-            var payload = Data([0x00]) // ISO-8859-1 description
+            var payload = Data([0x00])
             payload.append(contentsOf: "image/jpeg".utf8)
-            payload.append(0x00) // MIME null terminator
-            payload.append(0x03) // Front cover
-            payload.append(0x00) // Empty description terminator
+            payload.append(0x00)
+            payload.append(0x03)
+            payload.append(0x00)
             payload.append(jpeg)
             frames.append(makeFrame(id: idData, payload: payload))
         }
 
         guard !frames.isEmpty else { return Data() }
 
-        var header = Data([0x49, 0x44, 0x33, 0x03, 0x00, 0x00]) // ID3v2.3.0
+        var header = Data([0x49, 0x44, 0x33, 0x03, 0x00, 0x00])
         header.append(syncsafeInt(frames.count))
         header.append(frames)
         return header
@@ -1385,5 +1466,4 @@ enum ID3v2TagBuilder {
         ])
     }
 }
-
 
