@@ -47,6 +47,8 @@ extern NSNotificationName const VKSTMusicDownloadProgressNotification;
 
 + (BOOL)isEnabled;
 + (void)setEnabled:(BOOL)enabled;
++ (void)startConnectionMonitoringIfNeeded;
++ (void)refreshConnectionState:(NSString *)reason;
 + (void)logCategory:(NSString *)category message:(NSString *)message;
 + (NSInteger)entryCount;
 + (NSString *)formattedLogText;

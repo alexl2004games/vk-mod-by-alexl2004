@@ -80,6 +80,8 @@ DYLIB_OUT="$WORK_DIR/VKStealthTweak.dylib"
   -Wl,-rpath,/usr/lib/swift \
   -framework Foundation \
   -framework UIKit \
+  -framework Network \
+  -framework CFNetwork \
   -framework CoreGraphics \
   -framework ImageIO \
   -framework CoreMedia \
@@ -105,7 +107,11 @@ fi
 EXEC_NAME="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP_DIR/Info.plist")"
 APP_BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_DIR/Info.plist")"
 MAIN_BIN="$APP_DIR/$EXEC_NAME"
-echo "==> Приложение: $(basename "$APP_DIR") (бинарник: $EXEC_NAME, id: $APP_BUNDLE_ID)"
+MIN_IOS="$(otool -l "$MAIN_BIN" 2>/dev/null | awk '/cmd LC_BUILD_VERSION/{f=1} f && /minos /{print $2; exit} /cmd LC_VERSION_MIN_IPHONEOS/{g=1} g && /version /{print $2; exit}')"
+if [ -z "$MIN_IOS" ]; then
+  MIN_IOS="$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$APP_DIR/Info.plist" 2>/dev/null || echo "15.0")"
+fi
+echo "==> Приложение: $(basename "$APP_DIR") (бинарник: $EXEC_NAME, id: $APP_BUNDLE_ID, min iOS: $MIN_IOS)"
 
 echo "==> Инжекция VKStealthTweak.dylib..."
 mkdir -p "$APP_DIR/Frameworks"
@@ -119,12 +125,17 @@ python3 "$INJECTOR" "$MAIN_BIN" "@executable_path/Frameworks/VKStealthTweak.dyli
 /usr/libexec/PlistBuddy -c "Set :LSSupportsOpeningDocumentsInPlace true" "$APP_DIR/Info.plist" 2>/dev/null \
   || /usr/libexec/PlistBuddy -c "Add :LSSupportsOpeningDocumentsInPlace bool true" "$APP_DIR/Info.plist"
 
-ICON_SRC="$ROOT_DIR/assets/AppIcon.png"
+ICON_SRC="$ROOT_DIR/assets/AppIconNewYear.png"
+if [ ! -f "$ICON_SRC" ]; then
+  ICON_SRC="$ROOT_DIR/assets/AppIcon.png"
+fi
+
 if [ -f "$ICON_SRC" ]; then
-  echo "==> Установка иконки и имени «VK»..."
+  echo "==> Установка новогодней иконки и имени «VK»..."
   sips -z 120 120 "$ICON_SRC" --out "$APP_DIR/icon.png" >/dev/null
   sips -z 120 120 "$ICON_SRC" --out "$APP_DIR/icon@2x.png" >/dev/null
   sips -z 180 180 "$ICON_SRC" --out "$APP_DIR/icon@3x.png" >/dev/null
+  sips -z 120 120 "$ICON_SRC" --out "$APP_DIR/AppIcon60x60.png" >/dev/null
   sips -z 120 120 "$ICON_SRC" --out "$APP_DIR/AppIcon60x60@2x.png" >/dev/null
   sips -z 180 180 "$ICON_SRC" --out "$APP_DIR/AppIcon60x60@3x.png" >/dev/null
   sips -z 152 152 "$ICON_SRC" --out "$APP_DIR/AppIcon76x76@2x~ipad.png" >/dev/null
@@ -132,9 +143,33 @@ fi
 
 /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName VK" "$APP_DIR/Info.plist" 2>/dev/null \
   || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string VK" "$APP_DIR/Info.plist"
-/usr/libexec/PlistBuddy -c "Delete :CFBundleIcons" "$APP_DIR/Info.plist" 2>/dev/null || true
-/usr/libexec/PlistBuddy -c "Delete :CFBundleIcons~ipad" "$APP_DIR/Info.plist" 2>/dev/null || true
 /usr/libexec/PlistBuddy -c "Delete :CFBundleIconName" "$APP_DIR/Info.plist" 2>/dev/null || true
+
+python3 - "$APP_DIR/Info.plist" <<'PYEOF'
+import plistlib, sys
+
+plist_path = sys.argv[1]
+
+with open(plist_path, "rb") as f:
+    pl = plistlib.load(f)
+
+pl["CFBundleIconFiles"] = ["AppIcon60x60", "icon"]
+pl["CFBundleIcons"] = {
+    "CFBundlePrimaryIcon": {
+        "CFBundleIconFiles": ["AppIcon60x60"],
+        "UIPrerenderedIcon": False,
+    }
+}
+pl["CFBundleIcons~ipad"] = {
+    "CFBundlePrimaryIcon": {
+        "CFBundleIconFiles": ["AppIcon60x60", "AppIcon76x76"],
+        "UIPrerenderedIcon": False,
+    }
+}
+
+with open(plist_path, "wb") as f:
+    plistlib.dump(pl, f)
+PYEOF
 
 find "$APP_DIR" -name "_CodeSignature" -exec rm -rf {} +
 rm -rf "$APP_DIR/SignedByEsign"

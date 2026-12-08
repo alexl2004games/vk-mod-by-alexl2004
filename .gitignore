@@ -2,5 +2,8 @@
 *.bak
 *.o
 *.dylib
+*.ipa
 /vk_mod_by_alexl2004.ipa
+/input/*.ipa
 /work_input/
+/none/

@@ -17,6 +17,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)updateOriginalMusicController:(nullable UIViewController *)origVC;
 - (void)detachOriginalMusicController;
 - (void)applyDefaultMode:(NSInteger)defaultMode;
+- (void)updateHeaderBackButton;
 @end
 
 @interface VKSTYandexWebViewController : UIViewController

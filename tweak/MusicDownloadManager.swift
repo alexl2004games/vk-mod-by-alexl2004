@@ -883,7 +883,8 @@ final class MusicDownloadManager {
             if Task.isCancelled {
                 updateStatus(id: itemId, status: .cancelled)
             } else {
-                VKSTLogger.log("DOWNLOAD", "track FAIL '\(fileDisplayName)': \(error.localizedDescription)")
+                let nsErr = error as NSError
+                VKSTLogger.log("DOWNLOAD", "track FAIL '\(fileDisplayName)': domain=\(nsErr.domain) errCode=\(nsErr.code) \(error.localizedDescription)")
                 updateStatus(id: itemId, status: .failed(error.localizedDescription))
             }
             return false

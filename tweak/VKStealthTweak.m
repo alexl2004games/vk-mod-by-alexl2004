@@ -19,6 +19,7 @@ static NSString *const kPrefHiddenTabs      = @"vkst_hidden_tab_keys";
 static NSString *const kPrefSelectedTabs    = @"vkst_selected_tab_keys";
 static NSString *const kPrefDefaultTab      = @"vkst_default_tab_key";
 static NSString *const kPrefBgPlayback       = @"vkst_bg_playback_enabled";
+static NSString *const kPrefLiquidGlassDock  = @"vkst_liquid_glass_dock_enabled";
 static NSString *const kPrefWelcomeShown     = @"vkst_welcome_shown_v1";
 static NSString *const kPrefPostLoginShown   = @"vkst_post_login_hint_v1";
 static NSString *const kOriginalBundleID     = @"com.hvosty.app";
@@ -32,27 +33,29 @@ static volatile NSInteger gBlockedAdsCount        = 0;
 static volatile NSInteger gBlockedTelemetryCount  = 0;
 static volatile NSInteger gCleanedResponsesCount  = 0;
 
-static volatile BOOL gCachedAntiRead    = YES;
-static volatile BOOL gCachedAntiTyping  = YES;
-static volatile BOOL gCachedAdBlock     = YES;
-static volatile BOOL gCachedTelBlock    = YES;
-static volatile BOOL gCachedCleanMenu   = YES;
-static volatile BOOL gCachedHideRecs    = YES;
-static volatile BOOL gCachedStripMeta   = YES;
-static volatile BOOL gCachedBgPlayback  = YES;
+static volatile BOOL gCachedAntiRead        = YES;
+static volatile BOOL gCachedAntiTyping      = YES;
+static volatile BOOL gCachedAdBlock         = YES;
+static volatile BOOL gCachedTelBlock        = YES;
+static volatile BOOL gCachedCleanMenu       = YES;
+static volatile BOOL gCachedHideRecs        = YES;
+static volatile BOOL gCachedStripMeta       = YES;
+static volatile BOOL gCachedBgPlayback      = YES;
+static volatile BOOL gCachedLiquidGlassDock = NO;
 
 static void VKSTLoadCachedPrefsIfNeeded(void) {
     static dispatch_once_t oncePrefs;
     dispatch_once(&oncePrefs, ^{
         NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-        __atomic_store_n(&gCachedAntiRead,   ([ud objectForKey:kPrefAntiRead] == nil)       ? YES : [ud boolForKey:kPrefAntiRead], __ATOMIC_RELEASE);
-        __atomic_store_n(&gCachedAntiTyping, ([ud objectForKey:kPrefAntiTyping] == nil)     ? YES : [ud boolForKey:kPrefAntiTyping], __ATOMIC_RELEASE);
-        __atomic_store_n(&gCachedAdBlock,    ([ud objectForKey:kPrefAdBlock] == nil)        ? YES : [ud boolForKey:kPrefAdBlock], __ATOMIC_RELEASE);
-        __atomic_store_n(&gCachedTelBlock,   ([ud objectForKey:kPrefTelemetryBlock] == nil) ? YES : [ud boolForKey:kPrefTelemetryBlock], __ATOMIC_RELEASE);
-        __atomic_store_n(&gCachedCleanMenu,  ([ud objectForKey:kPrefCleanMenu] == nil)      ? YES : [ud boolForKey:kPrefCleanMenu], __ATOMIC_RELEASE);
-        __atomic_store_n(&gCachedHideRecs,   ([ud objectForKey:kPrefHideRecs] == nil)       ? YES : [ud boolForKey:kPrefHideRecs], __ATOMIC_RELEASE);
-        __atomic_store_n(&gCachedStripMeta,  ([ud objectForKey:kPrefStripMetadata] == nil)  ? YES : [ud boolForKey:kPrefStripMetadata], __ATOMIC_RELEASE);
-        __atomic_store_n(&gCachedBgPlayback, ([ud objectForKey:kPrefBgPlayback] == nil)     ? YES : [ud boolForKey:kPrefBgPlayback], __ATOMIC_RELEASE);
+        __atomic_store_n(&gCachedAntiRead,        ([ud objectForKey:kPrefAntiRead] == nil)       ? YES : [ud boolForKey:kPrefAntiRead], __ATOMIC_RELEASE);
+        __atomic_store_n(&gCachedAntiTyping,      ([ud objectForKey:kPrefAntiTyping] == nil)     ? YES : [ud boolForKey:kPrefAntiTyping], __ATOMIC_RELEASE);
+        __atomic_store_n(&gCachedAdBlock,         ([ud objectForKey:kPrefAdBlock] == nil)        ? YES : [ud boolForKey:kPrefAdBlock], __ATOMIC_RELEASE);
+        __atomic_store_n(&gCachedTelBlock,        ([ud objectForKey:kPrefTelemetryBlock] == nil) ? YES : [ud boolForKey:kPrefTelemetryBlock], __ATOMIC_RELEASE);
+        __atomic_store_n(&gCachedCleanMenu,       ([ud objectForKey:kPrefCleanMenu] == nil)      ? YES : [ud boolForKey:kPrefCleanMenu], __ATOMIC_RELEASE);
+        __atomic_store_n(&gCachedHideRecs,        ([ud objectForKey:kPrefHideRecs] == nil)       ? YES : [ud boolForKey:kPrefHideRecs], __ATOMIC_RELEASE);
+        __atomic_store_n(&gCachedStripMeta,       ([ud objectForKey:kPrefStripMetadata] == nil)  ? YES : [ud boolForKey:kPrefStripMetadata], __ATOMIC_RELEASE);
+        __atomic_store_n(&gCachedBgPlayback,      ([ud objectForKey:kPrefBgPlayback] == nil)     ? YES : [ud boolForKey:kPrefBgPlayback], __ATOMIC_RELEASE);
+        __atomic_store_n(&gCachedLiquidGlassDock, [ud boolForKey:kPrefLiquidGlassDock], __ATOMIC_RELEASE);
     });
 }
 
@@ -130,9 +133,10 @@ static BOOL VKSTCleanMenuEnabled(void)      { VKSTLoadCachedPrefsIfNeeded(); ret
 static BOOL VKSTHideRecsEnabled(void)       { VKSTLoadCachedPrefsIfNeeded(); return __atomic_load_n(&gCachedHideRecs, __ATOMIC_ACQUIRE); }
 static BOOL VKSTStripMetadataEnabled(void)  { VKSTLoadCachedPrefsIfNeeded(); return __atomic_load_n(&gCachedStripMeta, __ATOMIC_ACQUIRE); }
 static BOOL VKSTBgPlaybackEnabled(void)     { VKSTLoadCachedPrefsIfNeeded(); return __atomic_load_n(&gCachedBgPlayback, __ATOMIC_ACQUIRE); }
+static BOOL VKSTLiquidGlassDockEnabled(void) { VKSTLoadCachedPrefsIfNeeded(); return __atomic_load_n(&gCachedLiquidGlassDock, __ATOMIC_ACQUIRE); }
 
 static BOOL VKSTUnifiedMusicTabEnabled(void) {
-    return YES;
+    return NO;
 }
 
 static NSInteger VKSTUnifiedMusicMode(void) {
@@ -140,7 +144,7 @@ static NSInteger VKSTUnifiedMusicMode(void) {
 }
 
 static BOOL VKSTReplaceMusicTabEnabled(void) {
-    return YES;
+    return NO;
 }
 
 static BOOL VKSTIsMusicKey(NSString *key, NSString *title) {
@@ -840,7 +844,17 @@ static BOOL VKSTShouldBlockRequest(NSURLRequest *request, NSData *extraBody, BOO
 
     if (VKSTAntiReadEnabled() && !VKSTIsAllowReadWindowActive() &&
         ([method isEqualToString:@"messages.markasread"] ||
-         (isExecute && (VKSTDataContainsMethod(body, @"messages.markAsRead") || VKSTQueryContainsMethod(url, @"messages.markAsRead"))))) {
+         [method isEqualToString:@"channels.markasread"] ||
+         [method isEqualToString:@"messages.markconversationsasread"] ||
+         [method isEqualToString:@"messages.markreactionsasread"] ||
+         (isExecute && (VKSTDataContainsMethod(body, @"messages.markAsRead") ||
+                        VKSTQueryContainsMethod(url, @"messages.markAsRead") ||
+                        VKSTDataContainsMethod(body, @"channels.markAsRead") ||
+                        VKSTQueryContainsMethod(url, @"channels.markAsRead") ||
+                        VKSTDataContainsMethod(body, @"messages.markConversationsAsRead") ||
+                        VKSTQueryContainsMethod(url, @"messages.markConversationsAsRead") ||
+                        VKSTDataContainsMethod(body, @"messages.markReactionsAsRead") ||
+                        VKSTQueryContainsMethod(url, @"messages.markReactionsAsRead"))))) {
         if (isReadOut) *isReadOut = YES;
         VKSTLog(@"NET", @"block anti-read method=%@", method);
         return YES;
@@ -931,7 +945,7 @@ static BOOL VKSTShouldFilterResponseURL(NSURL *url) {
     if (!VKSTIsVKMainHost(host)) return NO;
     NSString *method = VKSTExtractMethod(url);
     if (method.length == 0) {
-        return YES;
+        return NO;
     }
     if ([method hasPrefix:@"messages."]) return NO;
     static NSArray<NSString *> *sFilterPrefixes;
@@ -1390,6 +1404,9 @@ static void VKSTSanitizeJSON(id obj, BOOL ads, BOOL tel, BOOL menu, BOOL recs, B
             if (VKSTIsTruthy(d[@"need_my_tracker"])) { d[@"need_my_tracker"] = @NO; *mod = YES; }
             if (VKSTIsTruthy(d[@"needMyTracker"]))   { d[@"needMyTracker"] = @NO; *mod = YES; }
         }
+        for (NSString *vk in @[@"audio_pause_music_with_vpn", @"video_vpn_physical_interface", @"video_anon_vpn_phys_interface"]) {
+            if (VKSTIsTruthy(d[vk])) { d[vk] = @NO; *mod = YES; }
+        }
         if (isMenu) {
             for (NSString *k in VKSTMenuArrKeys()) {
                 if ([d[k] isKindOfClass:[NSArray class]] && [(NSArray *)d[k] count] > 0) {
@@ -1414,8 +1431,9 @@ static void VKSTSanitizeJSON(id obj, BOOL ads, BOOL tel, BOOL menu, BOOL recs, B
         for (NSUInteger i = 0; i < arr.count; i++) {
             id it = arr[i];
             BOOL isDict = [it isKindOfClass:[NSMutableDictionary class]];
-            BOOL itemIsAd = isDict && ads && (isMusic ? VKSTIsMusicStrictAdDict(it) : VKSTIsAdDict(it));
-            if (isDict && (itemIsAd || (recs && VKSTIsRecDict(it)) || (menu && VKSTIsMenuJunkDict(it)))) {
+            BOOL keepAudio = isDict && isMusic && VKSTIsAudioOrPlaylistDict(it);
+            BOOL itemIsAd = isDict && !keepAudio && ads && (isMusic ? VKSTIsMusicStrictAdDict(it) : VKSTIsAdDict(it));
+            if (isDict && !keepAudio && (itemIsAd || (recs && VKSTIsRecDict(it)) || (menu && VKSTIsMenuJunkDict(it)))) {
                 [rm addIndex:i];
             } else if ([it isKindOfClass:[NSMutableDictionary class]] || [it isKindOfClass:[NSMutableArray class]]) {
                 VKSTSanitizeJSON(it, ads, tel, menu, recs, isMusic, mod, depth + 1);
@@ -1427,11 +1445,11 @@ static void VKSTSanitizeJSON(id obj, BOOL ads, BOOL tel, BOOL menu, BOOL recs, B
 
 static BOOL VKSTIsMusicMethod(NSString *m) {
     if (m.length == 0) return NO;
-    return [m hasPrefix:@"audio."] || [m hasPrefix:@"catalog.getaudio"] || [m hasPrefix:@"catalog.getsection"] || [m hasPrefix:@"music."];
+    return [m hasPrefix:@"audio."] || [m hasPrefix:@"catalog.getaudio"] || [m hasPrefix:@"catalog.getplaylist"] || [m hasPrefix:@"catalog.getmusic"] || [m hasPrefix:@"catalog.getsection"] || [m hasPrefix:@"catalog.getblockitems"] || [m hasPrefix:@"music."];
 }
 
 static BOOL VKSTIsMusicPayload(NSString *m, id obj) {
-    if ([m hasPrefix:@"audio."] || [m hasPrefix:@"catalog.getaudio"] || [m hasPrefix:@"music."]) return YES;
+    if ([m hasPrefix:@"audio."] || [m hasPrefix:@"catalog.getaudio"] || [m hasPrefix:@"catalog.getplaylist"] || [m hasPrefix:@"catalog.getmusic"] || [m hasPrefix:@"music."]) return YES;
     NSDictionary *rd = nil;
     if ([obj isKindOfClass:[NSDictionary class]]) {
         id r = ((NSDictionary *)obj)[@"response"];
@@ -1440,9 +1458,14 @@ static BOOL VKSTIsMusicPayload(NSString *m, id obj) {
     if ([m hasPrefix:@"catalog.getsection"]) {
         return rd ? (rd[@"videos"] == nil) : YES;
     }
+    NSDictionary *sec = [rd[@"section"] isKindOfClass:[NSDictionary class]] ? rd[@"section"] : nil;
+    NSDictionary *cat = [rd[@"catalog"] isKindOfClass:[NSDictionary class]] ? rd[@"catalog"] : nil;
     if (rd && rd[@"videos"] == nil &&
         (rd[@"catalog_banners"] != nil || rd[@"audios"] != nil || rd[@"playlists"] != nil ||
-         rd[@"playlist"] != nil || rd[@"tracks"] != nil || rd[@"podcasts"] != nil || rd[@"radio_stations"] != nil)) {
+         rd[@"playlist"] != nil || rd[@"tracks"] != nil || rd[@"podcasts"] != nil || rd[@"radio_stations"] != nil ||
+         rd[@"artists"] != nil || rd[@"recommended_playlists"] != nil || rd[@"curator"] != nil || rd[@"music_owners"] != nil ||
+         sec[@"playlists"] != nil || sec[@"audios"] != nil || sec[@"artists"] != nil ||
+         cat[@"playlists"] != nil || cat[@"audios"] != nil || cat[@"artists"] != nil)) {
         return YES;
     }
     return NO;
@@ -1457,6 +1480,11 @@ static BOOL VKSTShouldFilterRecsForMethod(NSString *m) {
 
 static void VKSTLogResponseSummary(NSString *src, NSString *method, id origObj, id cleanObj, BOOL mod) {
     if (![VKSTLogger isEnabled]) return;
+    if ([origObj isKindOfClass:[NSDictionary class]] && [((NSDictionary *)origObj)[@"error"] isKindOfClass:[NSDictionary class]]) {
+        NSDictionary *errD = ((NSDictionary *)origObj)[@"error"];
+        VKSTLog(@"RESP_ERR", @"%@ m=%@ code=%@ msg=%@", src, method.length ? method : @"-", errD[@"error_code"] ?: @"-", errD[@"error_msg"] ?: @"-");
+        return;
+    }
     if ([method hasPrefix:@"messages."]) return;
     NSDictionary *origR = nil;
     NSDictionary *cleanR = nil;
@@ -1624,6 +1652,14 @@ static id VKSTSanitizeAnyObject(id obj, BOOL ads, BOOL tel, BOOL menu, BOOL recs
                 *mod = YES;
             }
         }
+        for (NSString *vk in @[@"audio_pause_music_with_vpn", @"video_vpn_physical_interface", @"video_anon_vpn_phys_interface"]) {
+            id cur = mut ? mut[vk] : d[vk];
+            if (VKSTIsTruthy(cur)) {
+                if (!mut) mut = [d mutableCopy];
+                mut[vk] = @NO;
+                *mod = YES;
+            }
+        }
         if (isMenu) {
             for (NSString *k in VKSTMenuArrKeys()) {
                 id cur = mut ? mut[k] : d[k];
@@ -1665,8 +1701,9 @@ static id VKSTSanitizeAnyObject(id obj, BOOL ads, BOOL tel, BOOL menu, BOOL recs
         for (NSUInteger i = 0; i < count; i++) {
             id it = arr[i];
             BOOL isDict = [it isKindOfClass:[NSDictionary class]];
-            BOOL itemIsAd = isDict && ads && (isMusic ? VKSTIsMusicStrictAdDict((NSDictionary *)it) : VKSTIsAdDict((NSDictionary *)it));
-            if (isDict && (itemIsAd || (recs && VKSTIsRecDict((NSDictionary *)it)) || (menu && VKSTIsMenuJunkDict((NSDictionary *)it)))) {
+            BOOL keepAudio = isDict && isMusic && VKSTIsAudioOrPlaylistDict((NSDictionary *)it);
+            BOOL itemIsAd = isDict && !keepAudio && ads && (isMusic ? VKSTIsMusicStrictAdDict((NSDictionary *)it) : VKSTIsAdDict((NSDictionary *)it));
+            if (isDict && !keepAudio && (itemIsAd || (recs && VKSTIsRecDict((NSDictionary *)it)) || (menu && VKSTIsMenuJunkDict((NSDictionary *)it)))) {
                 if (!mut) {
                     mut = [NSMutableArray arrayWithCapacity:count];
                     for (NSUInteger j = 0; j < i; j++) [mut addObject:arr[j]];
@@ -1702,22 +1739,26 @@ static id VKSTCleanParsedResponse(id obj, NSURLRequest *req) {
     if (VKSTIsAuthPayload(obj) || VKSTShouldSkipParsedPayload(obj)) return obj;
     NSString *m = req.URL ? (VKSTExtractMethod(req.URL) ?: @"") : @"";
     if ([m hasPrefix:@"messages."]) return obj;
-    BOOL isMusic = VKSTIsMusicPayload(m, obj);
-    BOOL looksMenu = !isMusic && ([obj isKindOfClass:[NSDictionary class]] && VKSTDictLooksLikeMenu((NSDictionary *)obj));
-    if (!isMusic && !looksMenu && [obj isKindOfClass:[NSDictionary class]] && [((NSDictionary *)obj)[@"response"] isKindOfClass:[NSDictionary class]]) {
-        looksMenu = VKSTDictLooksLikeMenu((NSDictionary *)((NSDictionary *)obj)[@"response"]);
+    id resultObj = obj;
+    @autoreleasepool {
+        BOOL isMusic = VKSTIsMusicPayload(m, obj);
+        BOOL looksMenu = !isMusic && ([obj isKindOfClass:[NSDictionary class]] && VKSTDictLooksLikeMenu((NSDictionary *)obj));
+        if (!isMusic && !looksMenu && [obj isKindOfClass:[NSDictionary class]] && [((NSDictionary *)obj)[@"response"] isKindOfClass:[NSDictionary class]]) {
+            looksMenu = VKSTDictLooksLikeMenu((NSDictionary *)((NSDictionary *)obj)[@"response"]);
+        }
+        BOOL isMenu = !isMusic && VKSTCleanMenuEnabled() && (looksMenu || [m containsString:@"superapp"] || [m hasPrefix:@"menu."] || [m hasPrefix:@"apps."] || [m isEqualToString:@"catalog.getsuperapp"] || VKSTDataContainsMethod(req.HTTPBody, @"superapp") || VKSTQueryContainsMethod(req.URL, @"superapp"));
+        BOOL mod = NO;
+        id cleaned = VKSTSanitizeAnyObject(obj, VKSTAdBlockEnabled(), VKSTTelemetryBlockEnabled(), isMenu, (!isMusic && VKSTShouldFilterRecsForMethod(m)), isMusic, &mod, 0);
+        VKSTLogResponseSummary(req ? @"kit" : @"mp", m, obj, cleaned, mod);
+        if (mod) {
+            __atomic_fetch_add(&gCleanedResponsesCount, 1, __ATOMIC_RELAXED);
+            if (VKSTCanTagObject(cleaned)) objc_setAssociatedObject(cleaned, "vkst_resp_cleaned", @YES, OBJC_ASSOCIATION_RETAIN);
+            resultObj = cleaned;
+        } else {
+            objc_setAssociatedObject(obj, "vkst_resp_cleaned", @YES, OBJC_ASSOCIATION_RETAIN);
+        }
     }
-    BOOL isMenu = !isMusic && VKSTCleanMenuEnabled() && (looksMenu || [m containsString:@"superapp"] || [m hasPrefix:@"menu."] || [m hasPrefix:@"apps."] || [m isEqualToString:@"catalog.getsuperapp"] || VKSTDataContainsMethod(req.HTTPBody, @"superapp") || VKSTQueryContainsMethod(req.URL, @"superapp"));
-    BOOL mod = NO;
-    id cleaned = VKSTSanitizeAnyObject(obj, VKSTAdBlockEnabled(), VKSTTelemetryBlockEnabled(), isMenu, (!isMusic && VKSTShouldFilterRecsForMethod(m)), isMusic, &mod, 0);
-    VKSTLogResponseSummary(req ? @"kit" : @"mp", m, obj, cleaned, mod);
-    if (mod) {
-        __atomic_fetch_add(&gCleanedResponsesCount, 1, __ATOMIC_RELAXED);
-        if (VKSTCanTagObject(cleaned)) objc_setAssociatedObject(cleaned, "vkst_resp_cleaned", @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        return cleaned;
-    }
-    objc_setAssociatedObject(obj, "vkst_resp_cleaned", @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    return obj;
+    return resultObj;
 }
 
 static NSURLRequest *VKSTRequestFromKITResponse(id resp) {
@@ -1814,9 +1855,62 @@ static id VKST_KITRespToJSONArr(id self, SEL _cmd, NSError * __autoreleasing *er
     return VKSTCallKITToJSONWithReqContext(self, _cmd, gOrigKITRespToJSONArr, err);
 }
 
+static BOOL VKSTIsImportantNetTraceURL(NSURL *u) {
+    if (!u) return NO;
+    NSString *host = u.host.lowercaseString ?: @"";
+    NSString *path = u.path.lowercaseString ?: @"";
+    if ([host hasPrefix:@"queuev"] || [host hasPrefix:@"im.vk."] || [host hasPrefix:@"internal.api."] ||
+        [path hasPrefix:@"/ruim"] || [path hasPrefix:@"/im"]) return YES;
+    NSString *m = VKSTExtractMethod(u) ?: @"";
+    return ([m hasPrefix:@"messages."] || [m hasPrefix:@"execute"] || [m hasPrefix:@"account."]);
+}
+
+static void VKSTLogNetworkStart(NSString *src, NSURLSession *sess, NSURLRequest *req) {
+    if (![VKSTLogger isEnabled] || !req.URL) return;
+    if (!VKSTIsImportantNetTraceURL(req.URL)) return;
+    NSString *host = req.URL.host.length > 0 ? req.URL.host : @"-";
+    NSString *method = VKSTExtractMethod(req.URL) ?: (req.URL.path.length > 0 ? req.URL.path : @"-");
+    VKSTLog(@"NET_START", @"%@ sess=%p host=%@ m=%@ t=%.0f", src, sess, host, method, req.timeoutInterval);
+}
+
+static void VKSTLogNetworkDone(NSString *src, NSURLRequest *req, NSURLResponse *resp, NSData *data, NSError *err, double dtSec) {
+    if (![VKSTLogger isEnabled]) return;
+    NSURL *u = req.URL ?: resp.URL;
+    NSString *host = u.host.length > 0 ? u.host : @"-";
+    NSString *method = u ? (VKSTExtractMethod(u) ?: (u.path.length > 0 ? u.path : @"-")) : @"-";
+    BOOL important = VKSTIsImportantNetTraceURL(u);
+    if (err) {
+        if ([err.domain isEqualToString:NSURLErrorDomain] && err.code == NSURLErrorCancelled && !important) return;
+        VKSTLog(@"NET_ERR", @"%@ host=%@ m=%@ domain=%@ errCode=%ld dt=%.2f desc=%@", src, host, method, err.domain ?: @"-", (long)err.code, dtSec, err.localizedDescription ?: @"-");
+        return;
+    }
+    NSInteger code = [resp isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)resp).statusCode : 0;
+    if (code >= 400) {
+        VKSTLog(@"NET_HTTP", @"%@ host=%@ m=%@ status=%ld bytes=%lu dt=%.2f", src, host, method, (long)code, (unsigned long)data.length, dtSec);
+        return;
+    }
+    if (important || dtSec >= 2.5) {
+        NSString *extra = @"";
+        if (data.length > 0 && data.length <= 2048) {
+            NSString *bodyStr = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+            if (bodyStr.length > 0 && ([bodyStr containsString:@"\"error\""] || [bodyStr containsString:@"\"failed\""])) {
+                NSString *clean = [[bodyStr stringByReplacingOccurrencesOfString:@"\n" withString:@" "] stringByReplacingOccurrencesOfString:@"\r" withString:@""];
+                if (clean.length > 220) clean = [clean substringToIndex:220];
+                extra = [NSString stringWithFormat:@" body=%@", clean];
+            }
+        }
+        VKSTLog(@"NET_OK", @"%@ host=%@ m=%@ status=%ld bytes=%lu dt=%.2f%@", src, host, method, (long)code, (unsigned long)data.length, dtSec, extra);
+    }
+}
+
+static void VKSTLogNetworkError(NSString *src, NSURLRequest *req, NSURLResponse *resp, NSError *err) {
+    VKSTLogNetworkDone(src, req, resp, nil, err, -1.0);
+}
+
 static void (*gOrigKITClientCompleted)(id, SEL, id, NSURLRequest *, NSURLResponse *, NSData *, NSError *, double, id) = NULL;
 static void VKST_KITClientCompleted(id self, SEL _cmd, id reqObj, NSURLRequest *urlReq, NSURLResponse *urlResp, NSData *data, NSError *err, double startTime, id metrics) {
     if (urlReq) VKSTCaptureVKAPISessionFromRequest(urlReq);
+    if (err || urlResp || data) VKSTLogNetworkDone(@"kit", urlReq, urlResp, data, err, -1.0);
     NSData *filtered = (!err && data.length >= 2 && (!urlReq.URL || VKSTShouldFilterResponseURL(urlReq.URL)))
         ? VKSTFilterResponseData(data, urlReq, urlReq.HTTPBody)
         : data;
@@ -1827,27 +1921,42 @@ static void VKST_KITClientCompleted(id self, SEL _cmd, id reqObj, NSURLRequest *
 
 static id (*gOrigMsgPackUnpack)(id, SEL, NSData *, BOOL, BOOL, NSError * __autoreleasing *) = NULL;
 static id VKST_MsgPackUnpack(id self, SEL _cmd, NSData *data, BOOL onlyStringKeys, BOOL skipEmptyLines, NSError * __autoreleasing *err) {
-    id res = gOrigMsgPackUnpack ? gOrigMsgPackUnpack(self, _cmd, data, onlyStringKeys, skipEmptyLines, err) : nil;
-    NSMutableDictionary *td = [NSThread currentThread].threadDictionary;
-    if ([td[@"vkst_in_mp_unpack"] boolValue]) return res;
-    NSURLRequest *req = [td[@"vkst_active_req"] isKindOfClass:[NSURLRequest class]] ? td[@"vkst_active_req"] : nil;
-    return VKSTCleanParsedResponse(res, req);
+    id out = nil;
+    NSError *localErr = nil;
+    @autoreleasepool {
+        id res = gOrigMsgPackUnpack ? gOrigMsgPackUnpack(self, _cmd, data, onlyStringKeys, skipEmptyLines, err ? &localErr : NULL) : nil;
+        NSMutableDictionary *td = [NSThread currentThread].threadDictionary;
+        if ([td[@"vkst_in_mp_unpack"] boolValue]) {
+            out = res;
+        } else {
+            NSURLRequest *req = [td[@"vkst_active_req"] isKindOfClass:[NSURLRequest class]] ? td[@"vkst_active_req"] : nil;
+            out = VKSTCleanParsedResponse(res, req);
+        }
+    }
+    if (err) *err = localErr;
+    return out;
 }
 
 static id (*gOrigMsgPackSerializerUnpack)(id, SEL, NSData *, BOOL, NSError * __autoreleasing *) = NULL;
 static id VKST_MsgPackSerializerUnpack(id self, SEL _cmd, NSData *data, BOOL onlyStringKeys, NSError * __autoreleasing *err) {
-    NSMutableDictionary *td = [NSThread currentThread].threadDictionary;
-    id prevFlag = td[@"vkst_in_mp_unpack"];
-    id res = nil;
-    @try {
-        td[@"vkst_in_mp_unpack"] = @YES;
-        res = gOrigMsgPackSerializerUnpack ? gOrigMsgPackSerializerUnpack(self, _cmd, data, onlyStringKeys, err) : nil;
-    } @finally {
-        if (prevFlag) td[@"vkst_in_mp_unpack"] = prevFlag;
-        else [td removeObjectForKey:@"vkst_in_mp_unpack"];
+    id out = nil;
+    NSError *localErr = nil;
+    @autoreleasepool {
+        NSMutableDictionary *td = [NSThread currentThread].threadDictionary;
+        id prevFlag = td[@"vkst_in_mp_unpack"];
+        id res = nil;
+        @try {
+            td[@"vkst_in_mp_unpack"] = @YES;
+            res = gOrigMsgPackSerializerUnpack ? gOrigMsgPackSerializerUnpack(self, _cmd, data, onlyStringKeys, err ? &localErr : NULL) : nil;
+        } @finally {
+            if (prevFlag) td[@"vkst_in_mp_unpack"] = prevFlag;
+            else [td removeObjectForKey:@"vkst_in_mp_unpack"];
+        }
+        NSURLRequest *req = [td[@"vkst_active_req"] isKindOfClass:[NSURLRequest class]] ? td[@"vkst_active_req"] : nil;
+        out = VKSTCleanParsedResponse(res, req);
     }
-    NSURLRequest *req = [td[@"vkst_active_req"] isKindOfClass:[NSURLRequest class]] ? td[@"vkst_active_req"] : nil;
-    return VKSTCleanParsedResponse(res, req);
+    if (err) *err = localErr;
+    return out;
 }
 
 static NSString *VKSTMapKey(Class cls, SEL sel) {
@@ -2206,12 +2315,165 @@ static void VKSTInstallClipsAdHooks(void) {
     }
 }
 
+static NSDictionary<NSString *, NSValue *> *gOrigVPNSetBoolMap = nil;
+
+static BOOL VKST_VPNReturnNO0(id self, SEL _cmd) {
+    return NO;
+}
+
+static BOOL VKST_VPNReturnNO1(id self, SEL _cmd, id a1) {
+    return NO;
+}
+
+static void VKST_VPNNoop0(id self, SEL _cmd) {}
+
+static void VKST_VPNSetBoolFalse(id self, SEL _cmd, BOOL val) {
+    IMP orig = VKSTLookupOrigIMP(gOrigVPNSetBoolMap, self, _cmd);
+    if (orig) ((void (*)(id, SEL, BOOL))orig)(self, _cmd, NO);
+}
+
+static BOOL VKSTIsSystemOrTweakClassName(const char *cname) {
+    if (!cname) return YES;
+    static const char *prefixes[] = {
+        "NS", "UI", "_UI", "CF", "CA", "CG", "CI", "CL", "CM", "CN", "CT",
+        "AV", "NE", "NW", "PK", "SC", "SK", "WK", "ML", "MK", "MP", "VN",
+        "OS_", "RTC", "WebRTC", "VKST", "VKStealth", "__", "_NS", "_CF"
+    };
+    for (size_t i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); i++) {
+        size_t len = strlen(prefixes[i]);
+        if (strncmp(cname, prefixes[i], len) == 0) return YES;
+    }
+    return NO;
+}
+
+static void VKSTInstallDisableVPNChecks(void) {
+    NSMutableDictionary<NSString *, NSValue *> *setBoolMut = [NSMutableDictionary dictionary];
+    NSArray<NSString *> *boolZeroSels = @[
+        @"isVPNEnabled", @"isVPNActive", @"isVPN", @"isVpn",
+        @"vkc_isVPNEnabled", @"isUsedVPN", @"vpnEnabled", @"avoidVpn"
+    ];
+    NSArray<NSString *> *voidNoopSels = @[
+        @"presentVPNSnackbar",
+        @"showVPNSnackbarControllerWithTitle:icon:tintColor:timeout:presenter:bannerOffset:",
+        @"showKBHVPNBannerIfNeededForDownloaded:",
+        @"configureVPNChecker",
+        @"setupKBHVPNIsActiveHandler:",
+        @"setVpnTriggerShowHandler:",
+        @"setOnShowVpnWarning:"
+    ];
+    NSArray<NSString *> *boolSetterSels = @[
+        @"setIsVPNEnabled:", @"setIsVpn:", @"setVpnEnabled:"
+    ];
+
+    unsigned int classCount = 0;
+    Class *classes = objc_copyClassList(&classCount);
+    if (!classes) return;
+    NSInteger hookedCount = 0;
+    for (unsigned int i = 0; i < classCount; i++) {
+        Class cls = classes[i];
+        const char *cname = class_getName(cls);
+        if (!cname || !strcasestr(cname, "vpn")) continue;
+        if (VKSTIsSystemOrTweakClassName(cname)) continue;
+        NSString *clsLower = [[NSString stringWithUTF8String:cname] lowercaseString];
+        BOOL isVPNClass = ([clsLower containsString:@"vpnchecker"] ||
+                           [clsLower containsString:@"vpnstate"] ||
+                           [clsLower containsString:@"vpndetector"] ||
+                           [clsLower containsString:@"vkcvpn"] ||
+                           ([clsLower containsString:@"vpn"] &&
+                            ([clsLower containsString:@"checker"] || [clsLower containsString:@"snackbar"] ||
+                             [clsLower containsString:@"warning"] || [clsLower containsString:@"banner"])));
+        if (isVPNClass) {
+            Class targets[2] = { cls, object_getClass(cls) };
+            for (int t = 0; t < 2; t++) {
+                unsigned int mCount = 0;
+                Method *methods = class_copyMethodList(targets[t], &mCount);
+                if (!methods) continue;
+                for (unsigned int j = 0; j < mCount; j++) {
+                    Method m = methods[j];
+                    SEL sel = method_getName(m);
+                    NSString *sn = [NSStringFromSelector(sel) lowercaseString];
+                    if (![sn containsString:@"vpn"]) continue;
+                    if ([sn hasPrefix:@"init"] || [sn isEqualToString:@".cxx_destruct"] || [sn isEqualToString:@"dealloc"]) continue;
+                    const char *enc = method_getTypeEncoding(m);
+                    if (!enc) continue;
+                    unsigned int nargs = method_getNumberOfArguments(m);
+                    if (enc[0] == 'B' || enc[0] == 'c') {
+                        if (nargs == 2) {
+                            if (VKSTHookInstanceMethod(targets[t], sel, (IMP)VKST_VPNReturnNO0, NULL)) hookedCount++;
+                        } else if (nargs == 3) {
+                            if (VKSTHookInstanceMethod(targets[t], sel, (IMP)VKST_VPNReturnNO1, NULL)) hookedCount++;
+                        }
+                    } else if (enc[0] == 'v') {
+                        if (([sn hasPrefix:@"setisvpn"] || [sn hasPrefix:@"setvpn"]) && nargs == 3) {
+                            char *argType = method_copyArgumentType(m, 2);
+                            BOOL isBoolArg = (argType && (argType[0] == 'B' || argType[0] == 'c'));
+                            if (argType) free(argType);
+                            if (isBoolArg) {
+                                VKSTHookIntoMap(setBoolMut, targets[t], sel, (IMP)VKST_VPNSetBoolFalse);
+                                hookedCount++;
+                            }
+                        } else if ([sn containsString:@"snackbar"] || [sn containsString:@"warning"] ||
+                                   [sn containsString:@"banner"] || [sn containsString:@"present"] ||
+                                   [sn containsString:@"show"] || [sn containsString:@"configure"] ||
+                                   [sn containsString:@"setup"] || [sn containsString:@"check"] ||
+                                   [sn containsString:@"fetch"] || [sn containsString:@"update"] ||
+                                   [sn containsString:@"trigger"]) {
+                            if (VKSTHookInstanceMethod(targets[t], sel, (IMP)VKST_VPNNoop0, NULL)) hookedCount++;
+                        }
+                    }
+                }
+                free(methods);
+            }
+        }
+        for (NSString *sn in boolZeroSels) {
+            SEL sel = NSSelectorFromString(sn);
+            Method m = class_getInstanceMethod(cls, sel);
+            if (m && method_getImplementation(m) != (IMP)VKST_VPNReturnNO0) {
+                const char *enc = method_getTypeEncoding(m);
+                if (enc && (enc[0] == 'B' || enc[0] == 'c') && method_getNumberOfArguments(m) == 2) {
+                    if (VKSTHookInstanceMethod(cls, sel, (IMP)VKST_VPNReturnNO0, NULL)) hookedCount++;
+                }
+            }
+        }
+        for (NSString *sn in voidNoopSels) {
+            SEL sel = NSSelectorFromString(sn);
+            Method m = class_getInstanceMethod(cls, sel);
+            if (m && method_getImplementation(m) != (IMP)VKST_VPNNoop0) {
+                const char *enc = method_getTypeEncoding(m);
+                if (enc && enc[0] == 'v') {
+                    if (VKSTHookInstanceMethod(cls, sel, (IMP)VKST_VPNNoop0, NULL)) hookedCount++;
+                }
+            }
+        }
+        for (NSString *sn in boolSetterSels) {
+            SEL sel = NSSelectorFromString(sn);
+            Method m = class_getInstanceMethod(cls, sel);
+            if (m && method_getImplementation(m) != (IMP)VKST_VPNSetBoolFalse) {
+                const char *enc = method_getTypeEncoding(m);
+                if (enc && enc[0] == 'v' && method_getNumberOfArguments(m) == 3) {
+                    char *argType = method_copyArgumentType(m, 2);
+                    BOOL isBoolArg = (argType && (argType[0] == 'B' || argType[0] == 'c'));
+                    if (argType) free(argType);
+                    if (isBoolArg) {
+                        VKSTHookIntoMap(setBoolMut, cls, sel, (IMP)VKST_VPNSetBoolFalse);
+                        hookedCount++;
+                    }
+                }
+            }
+        }
+    }
+    free(classes);
+    gOrigVPNSetBoolMap = [setBoolMut copy];
+    VKSTLog(@"VPN", @"disabled vpn checks hooks=%ld", (long)hookedCount);
+}
+
 #pragma mark - Fake Dummy Task for Blocked Stealth Requests (No NSURLProtocol Needed)
 
 @interface VKSTBlockedDataTask : NSURLSessionDataTask
 @property (atomic, copy) NSURLRequest *vkst_request;
 @property (atomic, strong) NSURLResponse *vkst_response;
 @property (atomic, copy) void (^vkst_onResume)(void);
+@property (atomic, weak) NSURLSession *vkst_session;
 @property (atomic, assign) NSURLSessionTaskState vkst_state;
 @property (atomic, assign) NSUInteger vkst_taskId;
 @property (atomic, assign) float vkst_priority;
@@ -2225,6 +2487,7 @@ static void VKSTInstallClipsAdHooks(void) {
 
 @implementation VKSTBlockedDataTask {
     os_unfair_lock _vkst_lock;
+    BOOL _vkst_didNotifyComplete;
 }
 
 - (instancetype)initWithRequest:(NSURLRequest *)req response:(NSURLResponse *)resp expectedBytes:(int64_t)expectedBytes onResume:(void (^)(void))onResume {
@@ -2252,6 +2515,7 @@ static void VKSTInstallClipsAdHooks(void) {
 - (NSURLRequest *)currentRequest { return self.vkst_request; }
 - (NSURLResponse *)response { return self.vkst_response; }
 - (NSError *)error { return self.vkst_error; }
+- (BOOL)prefersIncrementalDelivery { return YES; }
 - (NSURLSessionTaskState)state {
     os_unfair_lock_lock(&_vkst_lock);
     NSURLSessionTaskState st = _vkst_state;
@@ -2269,6 +2533,14 @@ static void VKSTInstallClipsAdHooks(void) {
 - (int64_t)countOfBytesReceived { return self.vkst_receivedBytes; }
 - (int64_t)countOfBytesExpectedToReceive { return self.vkst_expectedBytes; }
 - (NSProgress *)progress { return self.vkst_progress; }
+
+- (BOOL)tryBeginDelegateCompletion {
+    os_unfair_lock_lock(&_vkst_lock);
+    BOOL should = !_vkst_didNotifyComplete;
+    _vkst_didNotifyComplete = YES;
+    os_unfair_lock_unlock(&_vkst_lock);
+    return should;
+}
 
 - (void)markCompletedWithError:(NSError *)error {
     os_unfair_lock_lock(&_vkst_lock);
@@ -2295,24 +2567,42 @@ static void VKSTInstallClipsAdHooks(void) {
     }
     os_unfair_lock_unlock(&_vkst_lock);
     if (!block) return;
-    __weak VKSTBlockedDataTask *weakSelf = self;
+    VKSTBlockedDataTask *keepSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
         block();
-        VKSTBlockedDataTask *strongSelf = weakSelf;
-        if (strongSelf && strongSelf.state == NSURLSessionTaskStateRunning) {
-            [strongSelf markCompletedWithError:nil];
-        }
+        (void)keepSelf;
     });
 }
 
 - (void)cancel {
+    BOOL shouldNotify = NO;
+    NSURLSessionTaskState prevState = NSURLSessionTaskStateSuspended;
     os_unfair_lock_lock(&_vkst_lock);
-    if (_vkst_state != NSURLSessionTaskStateCompleted) {
+    prevState = _vkst_state;
+    if (_vkst_state != NSURLSessionTaskStateCompleted && _vkst_state != NSURLSessionTaskStateCanceling) {
         _vkst_state = NSURLSessionTaskStateCanceling;
+        if (!_vkst_didNotifyComplete) {
+            _vkst_didNotifyComplete = YES;
+            shouldNotify = YES;
+        }
     }
     _vkst_onResume = nil;
     os_unfair_lock_unlock(&_vkst_lock);
-    self.vkst_error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil];
+    VKSTLog(@"FAKE", @"cancel-called id=%lu prev=%ld notify=%d", (unsigned long)_vkst_taskId, (long)prevState, shouldNotify ? 1 : 0);
+    NSError *cancelErr = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil];
+    self.vkst_error = cancelErr;
+    if (shouldNotify) {
+        NSURLSession *session = self.vkst_session;
+        id<NSURLSessionDelegate> del = session.delegate;
+        if (session && del && [del respondsToSelector:@selector(URLSession:task:didCompleteWithError:)]) {
+            NSOperationQueue *q = session.delegateQueue ?: [NSOperationQueue mainQueue];
+            VKSTBlockedDataTask *keepSelf = self;
+            [q addOperationWithBlock:^{
+                [keepSelf markCompletedWithError:cancelErr];
+                [(id<NSURLSessionTaskDelegate>)del URLSession:session task:keepSelf didCompleteWithError:cancelErr];
+            }];
+        }
+    }
 }
 
 - (void)suspend {}
@@ -2344,45 +2634,57 @@ static NSURLSessionDataTask *VKSTCreateFakeCompletionTask(
     NSData *payload = VKSTFakePayload(emptyList);
     NSHTTPURLResponse *resp = VKSTFakeOKResponse(request.URL, payload.length);
     void (^cb)(NSData *, NSURLResponse *, NSError *) = [completionHandler copy];
-    return [[VKSTBlockedDataTask alloc] initWithRequest:request response:resp expectedBytes:(int64_t)payload.length onResume:^{
+    VKSTBlockedDataTask *task = [[VKSTBlockedDataTask alloc] initWithRequest:request response:resp expectedBytes:(int64_t)payload.length onResume:nil];
+    __weak VKSTBlockedDataTask *weakTask = task;
+    task.vkst_onResume = ^{
+        VKSTBlockedDataTask *t = weakTask;
+        if (t && t.state == NSURLSessionTaskStateRunning) {
+            [t markCompletedWithError:nil];
+        }
         if (cb) {
             cb(payload, resp, nil);
         }
-    }];
+    };
+    return task;
 }
 
 static NSURLSessionDataTask *VKSTCreateFakeDelegateTask(NSURLSession *session, NSURLRequest *request, BOOL emptyList) {
     NSData *payload = VKSTFakePayload(emptyList);
     NSHTTPURLResponse *resp = VKSTFakeOKResponse(request.URL, payload.length);
     VKSTBlockedDataTask *task = [[VKSTBlockedDataTask alloc] initWithRequest:request response:resp expectedBytes:(int64_t)payload.length onResume:nil];
+    task.vkst_session = session;
+    NSString *m = request.URL ? (VKSTExtractMethod(request.URL) ?: request.URL.path) : @"-";
+    VKSTLog(@"FAKE", @"create id=%lu m=%@ del=%@", (unsigned long)task.taskIdentifier, m, session.delegate ? NSStringFromClass([session.delegate class]) : @"nil");
     __weak VKSTBlockedDataTask *weakTask = task;
     task.vkst_onResume = ^{
         VKSTBlockedDataTask *strongTask = weakTask;
-        if (!strongTask || strongTask.state == NSURLSessionTaskStateCanceling) return;
+        if (!strongTask || strongTask.state == NSURLSessionTaskStateCanceling) {
+            VKSTLog(@"FAKE", @"skip-resume id=%lu nil=%d state=%ld m=%@", strongTask ? (unsigned long)strongTask.taskIdentifier : 0UL, strongTask == nil ? 1 : 0, strongTask ? (long)strongTask.state : -1L, m);
+            return;
+        }
         id<NSURLSessionDataDelegate> del = (id<NSURLSessionDataDelegate>)session.delegate;
         if (!del) {
             [strongTask markCompletedWithError:nil];
+            VKSTLog(@"FAKE", @"no-del id=%lu m=%@", (unsigned long)strongTask.taskIdentifier, m);
             return;
         }
         NSOperationQueue *q = session.delegateQueue ?: [NSOperationQueue mainQueue];
         [q addOperationWithBlock:^{
-            VKSTBlockedDataTask *t = weakTask;
-            if (!t) return;
+            VKSTBlockedDataTask *t = strongTask;
             if (t.state == NSURLSessionTaskStateCanceling) {
-                if ([del respondsToSelector:@selector(URLSession:task:didCompleteWithError:)]) {
+                if ([t tryBeginDelegateCompletion] && [del respondsToSelector:@selector(URLSession:task:didCompleteWithError:)]) {
                     NSError *cancelErr = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil];
+                    [t markCompletedWithError:cancelErr];
                     [del URLSession:session task:t didCompleteWithError:cancelErr];
+                    VKSTLog(@"FAKE", @"canceled id=%lu m=%@", (unsigned long)t.taskIdentifier, m);
                 }
                 return;
             }
+            VKSTLog(@"FAKE", @"deliver id=%lu m=%@", (unsigned long)t.taskIdentifier, m);
             if ([del respondsToSelector:@selector(URLSession:dataTask:didReceiveResponse:completionHandler:)]) {
                 [del URLSession:session dataTask:t didReceiveResponse:resp completionHandler:^(NSURLSessionResponseDisposition disposition) {
                     if (disposition == NSURLSessionResponseCancel) {
                         [t cancel];
-                        if ([del respondsToSelector:@selector(URLSession:task:didCompleteWithError:)]) {
-                            NSError *cancelErr = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil];
-                            [del URLSession:session task:t didCompleteWithError:cancelErr];
-                        }
                         return;
                     }
                     if (disposition == NSURLSessionResponseAllow) {
@@ -2391,18 +2693,20 @@ static NSURLSessionDataTask *VKSTCreateFakeDelegateTask(NSURLSession *session, N
                         }
                     }
                     [t markCompletedWithError:nil];
-                    if ([del respondsToSelector:@selector(URLSession:task:didCompleteWithError:)]) {
+                    if ([t tryBeginDelegateCompletion] && [del respondsToSelector:@selector(URLSession:task:didCompleteWithError:)]) {
                         [del URLSession:session task:t didCompleteWithError:nil];
                     }
+                    VKSTLog(@"FAKE", @"done id=%lu m=%@", (unsigned long)t.taskIdentifier, m);
                 }];
             } else {
                 if ([del respondsToSelector:@selector(URLSession:dataTask:didReceiveData:)]) {
                     [del URLSession:session dataTask:t didReceiveData:payload];
                 }
                 [t markCompletedWithError:nil];
-                if ([del respondsToSelector:@selector(URLSession:task:didCompleteWithError:)]) {
+                if ([t tryBeginDelegateCompletion] && [del respondsToSelector:@selector(URLSession:task:didCompleteWithError:)]) {
                     [del URLSession:session task:t didCompleteWithError:nil];
                 }
+                VKSTLog(@"FAKE", @"done id=%lu m=%@", (unsigned long)t.taskIdentifier, m);
             }
         }];
     };
@@ -2411,19 +2715,104 @@ static NSURLSessionDataTask *VKSTCreateFakeDelegateTask(NSURLSession *session, N
 
 #pragma mark - NSURLSession Swizzles (Clean, Auth-Safe)
 
+static os_unfair_lock gNetRecoveryLock = OS_UNFAIR_LOCK_INIT;
+static NSHashTable *gTrackedURLSessions = nil;
+static NSHashTable *gTrackedLongPollTasks = nil;
+static CFAbsoluteTime gLastBackgroundEnterTime = 0;
+
+static void VKSTTrackURLSession(NSURLSession *session) {
+    if (!session) return;
+    os_unfair_lock_lock(&gNetRecoveryLock);
+    if (!gTrackedURLSessions) gTrackedURLSessions = [NSHashTable weakObjectsHashTable];
+    if (![gTrackedURLSessions containsObject:session]) {
+        [gTrackedURLSessions addObject:session];
+    }
+    os_unfair_lock_unlock(&gNetRecoveryLock);
+}
+
+static void VKSTTrackLongPollTaskIfNeeded(NSURLSessionDataTask *task, NSURL *url) {
+    if (!task || !url) return;
+    NSString *host = url.host.lowercaseString ?: @"";
+    NSString *path = url.path.lowercaseString ?: @"";
+    BOOL isLP = ([host hasPrefix:@"queuev"] || [host hasPrefix:@"im.vk."] ||
+                 [path hasPrefix:@"/ruim"] || [path hasPrefix:@"/im"]);
+    if (!isLP) return;
+    os_unfair_lock_lock(&gNetRecoveryLock);
+    if (!gTrackedLongPollTasks) gTrackedLongPollTasks = [NSHashTable weakObjectsHashTable];
+    if (gTrackedLongPollTasks.count > 64) {
+        NSMutableArray *done = [NSMutableArray array];
+        for (NSURLSessionDataTask *t in gTrackedLongPollTasks) {
+            if (t.state != NSURLSessionTaskStateRunning && t.state != NSURLSessionTaskStateSuspended) {
+                [done addObject:t];
+            }
+        }
+        for (NSURLSessionDataTask *t in done) [gTrackedLongPollTasks removeObject:t];
+    }
+    [gTrackedLongPollTasks addObject:task];
+    os_unfair_lock_unlock(&gNetRecoveryLock);
+}
+
+static BOOL VKSTIsRawIPv4Host(NSString *host) {
+    if (host.length < 7 || host.length > 15) return NO;
+    NSArray<NSString *> *parts = [host componentsSeparatedByString:@"."];
+    if (parts.count != 4) return NO;
+    NSCharacterSet *nonDigits = [[NSCharacterSet decimalDigitCharacterSet] invertedSet];
+    for (NSString *p in parts) {
+        if (p.length == 0 || p.length > 3 || [p rangeOfCharacterFromSet:nonDigits].location != NSNotFound) return NO;
+        if (p.integerValue > 255) return NO;
+    }
+    return YES;
+}
+
+static NSURLRequest *VKSTRewriteRawIPGeoRequest(NSURLRequest *request) {
+    NSURL *u = request.URL;
+    if (!u || !u.host || !u.path) return request;
+    if (!VKSTIsRawIPv4Host(u.host)) return request;
+    if ([u.path.lowercaseString rangeOfString:@"account.getgeobyip"].location == NSNotFound) return request;
+    NSURLComponents *comp = [NSURLComponents componentsWithURL:u resolvingAgainstBaseURL:NO];
+    if (!comp) return request;
+    comp.host = @"api.vk.ru";
+    NSURL *newURL = comp.URL;
+    if (!newURL) return request;
+    NSMutableURLRequest *mreq = [request mutableCopy];
+    mreq.URL = newURL;
+    if ([mreq valueForHTTPHeaderField:@"Host"] != nil) {
+        [mreq setValue:@"api.vk.ru" forHTTPHeaderField:@"Host"];
+    }
+    return mreq;
+}
+
+static void VKSTRecoverNetworkAfterBackground(void) {
+    CFAbsoluteTime bgAt = gLastBackgroundEnterTime;
+    if (bgAt <= 0 || (CFAbsoluteTimeGetCurrent() - bgAt) < 5.0) return;
+    NSArray *sessions = nil;
+    os_unfair_lock_lock(&gNetRecoveryLock);
+    if (gTrackedURLSessions) sessions = [gTrackedURLSessions allObjects];
+    os_unfair_lock_unlock(&gNetRecoveryLock);
+    for (NSURLSession *s in sessions) {
+        [s flushWithCompletionHandler:^{}];
+    }
+    if (sessions.count > 0) {
+        VKSTLog(@"NET", @"fg recovery flushed=%lu", (unsigned long)sessions.count);
+    }
+}
+
 static NSURLSessionDataTask *(*gOrigDataTaskWithReq)(id, SEL, NSURLRequest *) = NULL;
 static NSURLSessionDataTask *VKST_dataTaskWithRequest(NSURLSession *self, SEL _cmd, NSURLRequest *request) {
     if (request && [NSURLProtocol propertyForKey:@"vkst_internal_music" inRequest:request] != nil) {
         return gOrigDataTaskWithReq(self, _cmd, request);
     }
-    if (request) VKSTCaptureVKAPISessionFromRequest(request);
+    VKSTTrackURLSession(self);
+    NSURLRequest *outReq = VKSTRewriteRawIPGeoRequest(request);
+    if (outReq) VKSTCaptureVKAPISessionFromRequest(outReq);
     BOOL isRead = NO, isTyping = NO, isEmptyList = NO;
-    if (VKSTShouldBlockRequest(request, nil, &isRead, &isTyping, &isEmptyList)) {
+    if (VKSTShouldBlockRequest(outReq, nil, &isRead, &isTyping, &isEmptyList)) {
         if (isRead) __atomic_fetch_add(&gBlockedReadCount, 1, __ATOMIC_RELAXED);
         if (isTyping) __atomic_fetch_add(&gBlockedTypingCount, 1, __ATOMIC_RELAXED);
-        return VKSTCreateFakeDelegateTask(self, request, isEmptyList);
+        return VKSTCreateFakeDelegateTask(self, outReq, isEmptyList);
     }
-    return gOrigDataTaskWithReq(self, _cmd, request);
+    VKSTLogNetworkStart(@"data", self, outReq);
+    return gOrigDataTaskWithReq(self, _cmd, outReq);
 }
 
 static NSURLSessionDataTask *(*gOrigDataTaskWithReqCompletion)(id, SEL, NSURLRequest *, void (^)(NSData *, NSURLResponse *, NSError *)) = NULL;
@@ -2436,6 +2825,8 @@ static NSURLSessionDataTask *VKST_dataTaskWithRequestCompletion(
     if (request && [NSURLProtocol propertyForKey:@"vkst_internal_music" inRequest:request] != nil) {
         return gOrigDataTaskWithReqCompletion(self, _cmd, request, completionHandler);
     }
+    VKSTTrackURLSession(self);
+    request = VKSTRewriteRawIPGeoRequest(request);
     if (request) VKSTCaptureVKAPISessionFromRequest(request);
     BOOL isRead = NO, isTyping = NO, isEmptyList = NO;
     if (VKSTShouldBlockRequest(request, nil, &isRead, &isTyping, &isEmptyList)) {
@@ -2443,11 +2834,15 @@ static NSURLSessionDataTask *VKST_dataTaskWithRequestCompletion(
         if (isTyping) __atomic_fetch_add(&gBlockedTypingCount, 1, __ATOMIC_RELAXED);
         return VKSTCreateFakeCompletionTask(request, isEmptyList, completionHandler);
     }
-    if (completionHandler && VKSTShouldFilterResponseURL(request.URL)) {
+    BOOL shouldFilter = VKSTShouldFilterResponseURL(request.URL);
+    if (completionHandler && (shouldFilter || [VKSTLogger isEnabled])) {
+        VKSTLogNetworkStart(@"req", self, request);
+        CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
         NSURLRequest *rc = [request copy];
         void (^orig)(NSData *, NSURLResponse *, NSError *) = [completionHandler copy];
         return gOrigDataTaskWithReqCompletion(self, _cmd, request, ^(NSData *d, NSURLResponse *r, NSError *e) {
-            orig((!e && d.length) ? VKSTFilterResponseData(d, rc, nil) : d, r, e);
+            VKSTLogNetworkDone(@"req", rc, r, d, e, CFAbsoluteTimeGetCurrent() - t0);
+            orig((shouldFilter && !e && d.length) ? VKSTFilterResponseData(d, rc, nil) : d, r, e);
         });
     }
     return gOrigDataTaskWithReqCompletion(self, _cmd, request, completionHandler);
@@ -2482,10 +2877,12 @@ static NSURLSessionDataTask *VKST_dataTaskWithURLCompletion(
             if (isTyping) __atomic_fetch_add(&gBlockedTypingCount, 1, __ATOMIC_RELAXED);
             return VKSTCreateFakeCompletionTask(req, isEmptyList, completionHandler);
         }
-        if (completionHandler && VKSTShouldFilterResponseURL(url)) {
+        BOOL shouldFilter = VKSTShouldFilterResponseURL(url);
+        if (completionHandler && (shouldFilter || [VKSTLogger isEnabled])) {
             void (^orig)(NSData *, NSURLResponse *, NSError *) = [completionHandler copy];
             return gOrigDataTaskWithURLCompletion(self, _cmd, url, ^(NSData *d, NSURLResponse *r, NSError *e) {
-                orig((!e && d.length) ? VKSTFilterResponseData(d, req, nil) : d, r, e);
+                if (e || r) VKSTLogNetworkError(@"url", req, r, e);
+                orig((shouldFilter && !e && d.length) ? VKSTFilterResponseData(d, req, nil) : d, r, e);
             });
         }
     }
@@ -2962,6 +3359,8 @@ static NSData *VKSTStripUploadBodyIfNeeded(NSData *bodyData, NSURLRequest *reque
 
 static NSURLSessionUploadTask *(*gOrigUploadTaskWithReqData)(id, SEL, NSURLRequest *, NSData *) = NULL;
 static NSURLSessionUploadTask *VKST_uploadTaskWithRequestFromData(NSURLSession *self, SEL _cmd, NSURLRequest *request, NSData *bodyData) {
+    VKSTTrackURLSession(self);
+    request = VKSTRewriteRawIPGeoRequest(request);
     BOOL isRead = NO, isTyping = NO, isEmptyList = NO;
     if (VKSTShouldBlockRequest(request, bodyData, &isRead, &isTyping, &isEmptyList)) {
         if (isRead) __atomic_fetch_add(&gBlockedReadCount, 1, __ATOMIC_RELAXED);
@@ -2975,6 +3374,7 @@ static NSURLSessionUploadTask *VKST_uploadTaskWithRequestFromData(NSURLSession *
         outBody = cleaned;
         outReq = VKSTRequestWithUpdatedLength(request, cleaned.length);
     }
+    VKSTLogNetworkStart(@"up", self, outReq);
     return gOrigUploadTaskWithReqData(self, _cmd, outReq, outBody);
 }
 
@@ -2986,6 +3386,8 @@ static NSURLSessionUploadTask *VKST_uploadTaskWithRequestFromDataCompletion(
     NSData *bodyData,
     void (^completionHandler)(NSData *, NSURLResponse *, NSError *)
 ) {
+    VKSTTrackURLSession(self);
+    request = VKSTRewriteRawIPGeoRequest(request);
     BOOL isRead = NO, isTyping = NO, isEmptyList = NO;
     if (VKSTShouldBlockRequest(request, bodyData, &isRead, &isTyping, &isEmptyList)) {
         if (isRead) __atomic_fetch_add(&gBlockedReadCount, 1, __ATOMIC_RELAXED);
@@ -2999,12 +3401,16 @@ static NSURLSessionUploadTask *VKST_uploadTaskWithRequestFromDataCompletion(
         outBody = cleaned;
         outReq = VKSTRequestWithUpdatedLength(request, cleaned.length);
     }
-    if (completionHandler && VKSTShouldFilterResponseURL(outReq.URL)) {
+    BOOL shouldFilter = VKSTShouldFilterResponseURL(outReq.URL);
+    if (completionHandler && (shouldFilter || [VKSTLogger isEnabled])) {
+        VKSTLogNetworkStart(@"upCb", self, outReq);
+        CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
         NSURLRequest *rc = [outReq copy];
         NSData *bc = [outBody copy];
         void (^orig)(NSData *, NSURLResponse *, NSError *) = [completionHandler copy];
         return gOrigUploadTaskWithReqDataCompletion(self, _cmd, outReq, outBody, ^(NSData *d, NSURLResponse *r, NSError *e) {
-            orig((!e && d.length) ? VKSTFilterResponseData(d, rc, bc) : d, r, e);
+            VKSTLogNetworkDone(@"upData", rc, r, d, e, CFAbsoluteTimeGetCurrent() - t0);
+            orig((shouldFilter && !e && d.length) ? VKSTFilterResponseData(d, rc, bc) : d, r, e);
         });
     }
     return gOrigUploadTaskWithReqDataCompletion(self, _cmd, outReq, outBody, completionHandler);
@@ -3057,11 +3463,13 @@ static NSURLSessionUploadTask *VKST_uploadTaskWithRequestFromFileCompletion(
             if (sz > 0) outReq = VKSTRequestWithUpdatedLength(request, sz);
         }
     }
-    if (completionHandler && VKSTShouldFilterResponseURL(outReq.URL)) {
+    BOOL shouldFilter = VKSTShouldFilterResponseURL(outReq.URL);
+    if (completionHandler && (shouldFilter || [VKSTLogger isEnabled])) {
         NSURLRequest *rc = [outReq copy];
         void (^orig)(NSData *, NSURLResponse *, NSError *) = [completionHandler copy];
         return gOrigUploadTaskWithReqFileCompletion(self, _cmd, outReq, outURL, ^(NSData *d, NSURLResponse *r, NSError *e) {
-            orig((!e && d.length) ? VKSTFilterResponseData(d, rc, nil) : d, r, e);
+            if (e || r) VKSTLogNetworkError(@"upFile", rc, r, e);
+            orig((shouldFilter && !e && d.length) ? VKSTFilterResponseData(d, rc, nil) : d, r, e);
         });
     }
     return gOrigUploadTaskWithReqFileCompletion(self, _cmd, outReq, outURL, completionHandler);
@@ -3154,7 +3562,56 @@ static void VKSTRecordStockNewTabItems(NSArray *items) {
         gStockActiveTabKeys = [stockKeys copy];
     }
     VKSTRebuildCatalogTabKeys();
-    VKSTLog(@"TABS", @"stock items=[%@] cls=%@ reqCtrl=%d", [gStockActiveTabKeys componentsJoinedByString:@","], gStockTabItemClass ? NSStringFromClass(gStockTabItemClass) : @"nil", gStockItemsRequireController ? 1 : 0);
+    VKSTLog(@"TABS", @"stock items=[%@] cls=%@ inner=%@ reqCtrl=%d",
+            [gStockActiveTabKeys componentsJoinedByString:@","],
+            gStockTabItemClass ? NSStringFromClass(gStockTabItemClass) : @"nil",
+            gStockInnerItemClass ? NSStringFromClass(gStockInnerItemClass) : @"nil",
+            gStockItemsRequireController ? 1 : 0);
+}
+
+static id VKSTTryBuildMainTabItem(id host, SEL mapSel, id rawItem, SEL selCtrl, NSInteger *outStage, BOOL *outIsStub) {
+    if (!host || !mapSel || !rawItem || ![host respondsToSelector:mapSel]) {
+        if (outStage) *outStage = 1;
+        return nil;
+    }
+    @try {
+        id built = ((id (*)(id, SEL, id))objc_msgSend)(host, mapSel, rawItem);
+        if (!built) {
+            if (outStage) *outStage = 2;
+            return nil;
+        }
+        if (outIsStub && [built respondsToSelector:NSSelectorFromString(@"isStub")]) {
+            *outIsStub = ((BOOL (*)(id, SEL))objc_msgSend)(built, NSSelectorFromString(@"isStub"));
+        }
+        if ([built respondsToSelector:selCtrl]) {
+            id vc = ((id (*)(id, SEL))objc_msgSend)(built, selCtrl);
+            if ([vc isKindOfClass:[UIViewController class]]) {
+                if (outStage) *outStage = 0;
+                return built;
+            }
+            if (outStage) *outStage = 3;
+            return nil;
+        }
+        if (outStage) *outStage = 4;
+    } @catch (NSException *e) {
+        if (outStage) *outStage = 5;
+        VKSTLog(@"TABS", @"build exception=%@", e.reason ?: @"-");
+    }
+    return nil;
+}
+
+static NSInteger VKSTItemTypeForKey(NSString *key) {
+    if ([key isEqualToString:@"home"]) return 0;
+    if ([key isEqualToString:@"hub"]) return 1;
+    if ([key isEqualToString:@"messages"]) return 2;
+    if ([key isEqualToString:@"clips"]) return 3;
+    if ([key isEqualToString:@"video"]) return 4;
+    if ([key isEqualToString:@"friends"]) return 5;
+    if ([key isEqualToString:@"groups"]) return 6;
+    if ([key isEqualToString:@"music"]) return 7;
+    if ([key isEqualToString:@"profile"]) return 8;
+    if ([key isEqualToString:@"overview"]) return 10;
+    return -1;
 }
 
 static id VKSTCreateBuiltTabItemForKey(id host, NSString *key) {
@@ -3162,41 +3619,73 @@ static id VKSTCreateBuiltTabItemForKey(id host, NSString *key) {
     SEL selCtrl = NSSelectorFromString(@"controller");
     if (gStockItemsRequireController) {
         if (!host) return nil;
-        if (gStockInnerItemClass && [NSStringFromClass(gStockInnerItemClass) isEqualToString:@"TabBarItem"]) {
+        NSInteger stage = -1;
+        BOOL isStub = NO;
+        BOOL preferClassic = (gStockInnerItemClass && [NSStringFromClass(gStockInnerItemClass) isEqualToString:@"TabBarItem"]);
+        id innerObj = nil;
+        if (preferClassic) {
             SEL selClassicMap = NSSelectorFromString(@"item:");
-            if ([host respondsToSelector:selClassicMap]) {
-                id rawTabItem = VKSTCreateClassicTabBarItemForKey(key);
-                if (rawTabItem) {
-                    id built = ((id (*)(id, SEL, id))objc_msgSend)(host, selClassicMap, rawTabItem);
-                    if (built && [built respondsToSelector:selCtrl]) {
-                        id vc = ((id (*)(id, SEL))objc_msgSend)(built, selCtrl);
-                        if ([vc isKindOfClass:[UIViewController class]]) return built;
+            id rawTabItem = VKSTCreateClassicTabBarItemForKey(key);
+            innerObj = rawTabItem;
+            id built = VKSTTryBuildMainTabItem(host, selClassicMap, rawTabItem, selCtrl, &stage, &isStub);
+            if (built) return built;
+        } else {
+            SEL selNewMap = NSSelectorFromString(@"bbMqO5la3m1obXBMWpUpziD9pkBRli7g:");
+            id newItem = VKSTCreateNewTabBarItemForKey(key);
+            innerObj = newItem;
+            id built = VKSTTryBuildMainTabItem(host, selNewMap, newItem, selCtrl, &stage, &isStub);
+            if (built) return built;
+            NSInteger t = VKSTItemTypeForKey(key);
+            Class ncls = NSClassFromString(@"NewTabBarItem");
+            if (t >= 0 && ncls && [ncls instancesRespondToSelector:@selector(initWithItemType:)]) {
+                id altItem = ((id (*)(id, SEL, NSInteger))objc_msgSend)([ncls alloc], @selector(initWithItemType:), t);
+                if (!innerObj) innerObj = altItem;
+                built = VKSTTryBuildMainTabItem(host, selNewMap, altItem, selCtrl, &stage, &isStub);
+                if (built) return built;
+            }
+        }
+        Class mainItemCls = gStockTabItemClass ?: NSClassFromString(@"MainTabBarItem");
+        SEL selWith = NSSelectorFromString(@"withItem:controller:");
+        if (mainItemCls && innerObj && [mainItemCls respondsToSelector:selWith]) {
+            NSDictionary<NSString *, NSString *> *propMap = @{
+                @"messages": @"dialogsController",
+                @"clips":    @"clipsController",
+                @"profile":  @"profileController",
+                @"overview": @"feedbackController",
+                @"friends":  @"friendsController"
+            };
+            NSString *propName = propMap[key];
+            if (propName.length > 0) {
+                SEL selProp = NSSelectorFromString(propName);
+                if ([host respondsToSelector:selProp]) {
+                    @try {
+                        id vcObj = ((id (*)(id, SEL))objc_msgSend)(host, selProp);
+                        if ([vcObj isKindOfClass:[UIViewController class]]) {
+                            UIViewController *rootVC = (UIViewController *)vcObj;
+                            UIViewController *tabVC = [rootVC isKindOfClass:[UINavigationController class]]
+                                ? rootVC
+                                : [[UINavigationController alloc] initWithRootViewController:rootVC];
+                            id built = ((id (*)(id, SEL, id, id))objc_msgSend)(mainItemCls, selWith, innerObj, tabVC);
+                            if (built && [built respondsToSelector:selCtrl]) {
+                                id vc = ((id (*)(id, SEL))objc_msgSend)(built, selCtrl);
+                                if ([vc isKindOfClass:[UIViewController class]]) return built;
+                            }
+                        }
+                    } @catch (NSException *e) {
+                        VKSTLog(@"TABS", @"prop build exception=%@", e.reason ?: @"-");
                     }
                 }
             }
         }
-        SEL selNewMap = NSSelectorFromString(@"bbMqO5la3m1obXBMWpUpziD9pkBRli7g:");
-        if ([host respondsToSelector:selNewMap]) {
-            id newItem = VKSTCreateNewTabBarItemForKey(key);
-            if (newItem) {
-                id built = ((id (*)(id, SEL, id))objc_msgSend)(host, selNewMap, newItem);
-                if (built && [built respondsToSelector:selCtrl]) {
-                    id vc = ((id (*)(id, SEL))objc_msgSend)(built, selCtrl);
-                    if ([vc isKindOfClass:[UIViewController class]]) return built;
-                }
-            }
-        }
-        SEL selClassicFallback = NSSelectorFromString(@"item:");
-        if ([host respondsToSelector:selClassicFallback]) {
-            id rawTabItem = VKSTCreateClassicTabBarItemForKey(key);
-            if (rawTabItem) {
-                id built = ((id (*)(id, SEL, id))objc_msgSend)(host, selClassicFallback, rawTabItem);
-                if (built && [built respondsToSelector:selCtrl]) {
-                    id vc = ((id (*)(id, SEL))objc_msgSend)(built, selCtrl);
-                    if ([vc isKindOfClass:[UIViewController class]]) return built;
-                }
-            }
-        }
+        id cfg = [host respondsToSelector:NSSelectorFromString(@"tabBarConfig")]
+            ? ((id (*)(id, SEL))objc_msgSend)(host, NSSelectorFromString(@"tabBarConfig"))
+            : nil;
+        VKSTLog(@"TABS", @"build-fail key=%@ inner=%@ stage=%ld stub=%d cfg=%@",
+                key,
+                gStockInnerItemClass ? NSStringFromClass(gStockInnerItemClass) : @"nil",
+                (long)stage,
+                isStub ? 1 : 0,
+                cfg ? NSStringFromClass([cfg class]) : @"nil");
         return nil;
     }
     id created = VKSTCreateNewTabBarItemForKey(key);
@@ -3508,16 +3997,44 @@ static void VKSTApplyTabBarPreferences(BOOL selectDefaultIfNeeded) {
     }
 }
 
+static BOOL VKSTConsumeTabsCrashGuardIfNeeded(void) {
+    static BOOL checked = NO;
+    static BOOL tripped = NO;
+    if (!checked) {
+        checked = YES;
+        NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+        if ([ud boolForKey:@"vkst_tabs_applying_guard"]) {
+            tripped = YES;
+            [ud removeObjectForKey:kPrefSelectedTabs];
+            [ud setBool:NO forKey:@"vkst_tabs_applying_guard"];
+            [ud synchronize];
+        }
+    }
+    return tripped;
+}
+
+static void VKSTBeginTabsGuard(void) {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    [ud setBool:YES forKey:@"vkst_tabs_applying_guard"];
+    [ud synchronize];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [[NSUserDefaults standardUserDefaults] setBool:NO forKey:@"vkst_tabs_applying_guard"];
+    });
+}
+
 static void VKST_MainSetItemsAnimated(id self, SEL _cmd, NSArray *items, BOOL animated) {
     gMainTabController = self;
     NSArray *toPass = items;
     if (!gApplyingMainItems && [items isKindOfClass:[NSArray class]] && items.count >= 2) {
         VKSTRecordStockNewTabItems(items);
-        NSArray<NSString *> *builtKeys = nil;
-        NSArray *built = VKSTBuildSelectedNewTabBarItems(self, &builtKeys);
-        if (built.count >= 2) {
-            toPass = built;
-            gCurrentActiveTabKeys = builtKeys;
+        if (!VKSTConsumeTabsCrashGuardIfNeeded()) {
+            NSArray<NSString *> *builtKeys = nil;
+            NSArray *built = VKSTBuildSelectedNewTabBarItems(self, &builtKeys);
+            if (built.count >= 2) {
+                toPass = built;
+                gCurrentActiveTabKeys = builtKeys;
+                VKSTBeginTabsGuard();
+            }
         }
     }
     BOOL prevApplying = gApplyingMainItems;
@@ -3537,11 +4054,14 @@ static void VKST_MainSetItems(id self, SEL _cmd, NSArray *items) {
     NSArray *toPass = items;
     if (!gApplyingMainItems && [items isKindOfClass:[NSArray class]] && items.count >= 2) {
         VKSTRecordStockNewTabItems(items);
-        NSArray<NSString *> *builtKeys = nil;
-        NSArray *built = VKSTBuildSelectedNewTabBarItems(self, &builtKeys);
-        if (built.count >= 2) {
-            toPass = built;
-            gCurrentActiveTabKeys = builtKeys;
+        if (!VKSTConsumeTabsCrashGuardIfNeeded()) {
+            NSArray<NSString *> *builtKeys = nil;
+            NSArray *built = VKSTBuildSelectedNewTabBarItems(self, &builtKeys);
+            if (built.count >= 2) {
+                toPass = built;
+                gCurrentActiveTabKeys = builtKeys;
+                VKSTBeginTabsGuard();
+            }
         }
     }
     BOOL prevApplying = gApplyingMainItems;
@@ -3735,6 +4255,8 @@ static void VKST_UITab_setViewControllers(UITabBarController *self, SEL _cmd, NS
     }
 }
 
+static void VKSTRefreshTrackedDockBars(void);
+
 static void VKST_UITab_setSelectedIndex(UITabBarController *self, SEL _cmd, NSUInteger idx) {
     NSInteger enforced = VKSTStartupEnforcedIndex();
     if (enforced != NSNotFound && (NSUInteger)enforced < self.viewControllers.count) {
@@ -3743,6 +4265,7 @@ static void VKST_UITab_setSelectedIndex(UITabBarController *self, SEL _cmd, NSUI
     if (gOrigUITabSetSelectedIndex) {
         gOrigUITabSetSelectedIndex(self, _cmd, idx);
     }
+    VKSTRefreshTrackedDockBars();
 }
 
 static void VKST_VATab_setSelectedIndex(id self, SEL _cmd, NSUInteger idx) {
@@ -3753,17 +4276,15 @@ static void VKST_VATab_setSelectedIndex(id self, SEL _cmd, NSUInteger idx) {
     if (gOrigVATabSetSelectedIndex) {
         gOrigVATabSetSelectedIndex(self, _cmd, idx);
     }
+    VKSTRefreshTrackedDockBars();
 }
 
 static void VKST_VATab_didSelectItem(id self, SEL _cmd, id tabbar, NSInteger idx) {
     gStartupEnforceUntil = 0;
-    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
-    if (now - gStartupEnforceStart > 0.4) {
-        VKSTRegisterDockTap();
-    }
     if (gOrigVATabDidSelect) {
         gOrigVATabDidSelect(self, _cmd, tabbar, idx);
     }
+    VKSTRefreshTrackedDockBars();
 }
 
 static void VKSTDiscoverTabControllerIfNeeded(void) {
@@ -3918,7 +4439,8 @@ static void VKSTDiscoverTabControllerIfNeeded(void) {
 #pragma mark - Mod Settings Screen
 
 typedef NS_ENUM(NSInteger, VKSTSettingsSection) {
-    VKSTSettingsSectionInvis = 0,
+    VKSTSettingsSectionMusic = 0,
+    VKSTSettingsSectionInvis,
     VKSTSettingsSectionFeed,
     VKSTSettingsSectionPrivacy,
     VKSTSettingsSectionDock,
@@ -4057,7 +4579,7 @@ typedef NS_ENUM(NSInteger, VKSTSettingsSection) {
 
     UIView *footer = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 96)];
     UILabel *verLbl = [[UILabel alloc] init];
-    verLbl.text = [NSString stringWithFormat:@"ВКонтакте %@ (%@)\nMod by alexl2004 v1.2", shortVer, buildVer];
+    verLbl.text = [NSString stringWithFormat:@"ВКонтакте %@ (%@)\nMod by alexl2004 v1.3.3", shortVer, buildVer];
     verLbl.font = [UIFont systemFontOfSize:13];
     verLbl.textColor = [UIColor secondaryLabelColor];
     verLbl.textAlignment = NSTextAlignmentCenter;
@@ -4098,11 +4620,12 @@ typedef NS_ENUM(NSInteger, VKSTSettingsSection) {
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     switch (section) {
+        case VKSTSettingsSectionMusic:      return @"Музыка";
         case VKSTSettingsSectionInvis:      return @"Невидимка";
-        case VKSTSettingsSectionFeed:       return @"Лента и медиа";
+        case VKSTSettingsSectionFeed:       return @"Лента и оформление";
         case VKSTSettingsSectionPrivacy:    return @"Приватность";
         case VKSTSettingsSectionDock:       return [NSString stringWithFormat:@"Нижняя панель (%lu из 6)", (unsigned long)VKSTSelectedTabKeys().count];
-        case VKSTSettingsSectionDefaultTab: return @"Вкладка при запуске";
+        case VKSTSettingsSectionDefaultTab: return @"Стартовая вкладка";
         case VKSTSettingsSectionDiag:       return @"Диагностика";
         default: return nil;
     }
@@ -4110,18 +4633,20 @@ typedef NS_ENUM(NSInteger, VKSTSettingsSection) {
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     switch (section) {
+        case VKSTSettingsSectionMusic:
+            return @"Скачивание треков, альбомов и перенос в Яндекс Музыку.";
         case VKSTSettingsSectionInvis:
-            return @"Собеседник не видит прочтение и набор текста. В диалоге есть кнопка с глазом для ручного прочтения.";
+            return @"Отметить чат прочитанным можно свайпом в списке диалогов.";
         case VKSTSettingsSectionFeed:
-            return @"Скрывает рекламу, рекомендации и лишние виджеты, а также продолжает воспроизведение музыки и видео в фоне.";
+            return @"Без рекламы и рекомендаций, звук и видео работают в фоне.";
         case VKSTSettingsSectionPrivacy:
-            return @"Блокирует аналитику и трекеры, удаляет EXIF, GPS и данные устройства из фото и видео (видео >30 МБ и чанковые загрузки отправляются без перепаковки).";
+            return @"Режет аналитику и удаляет EXIF/GPS из медиа перед отправкой.";
         case VKSTSettingsSectionDock:
-            return @"Выберите от 2 до 6 вкладок для нижней панели. Настройки открываются удержанием нижней панели.";
+            return @"От 2 до 6 вкладок. Настройки открываются удержанием панели.";
         case VKSTSettingsSectionDefaultTab:
-            return @"Выбранная вкладка открывается сразу после запуска приложения.";
+            return @"Открывается сразу при запуске.";
         case VKSTSettingsSectionDiag:
-            return @"Включите запись только перед проверкой проблемы, затем откройте или скопируйте логи.";
+            return @"Включите перед воспроизведением бага, затем скопируйте лог.";
         default:
             return nil;
     }
@@ -4129,6 +4654,7 @@ typedef NS_ENUM(NSInteger, VKSTSettingsSection) {
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     switch (section) {
+        case VKSTSettingsSectionMusic:      return 2;
         case VKSTSettingsSectionInvis:      return 2;
         case VKSTSettingsSectionFeed:       return 4;
         case VKSTSettingsSectionPrivacy:    return 2;
@@ -4156,7 +4682,27 @@ typedef NS_ENUM(NSInteger, VKSTSettingsSection) {
     cell.imageView.image = nil;
     cell.imageView.tintColor = nil;
 
-    if (indexPath.section == VKSTSettingsSectionInvis) {
+    if (indexPath.section == VKSTSettingsSectionMusic) {
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        if (indexPath.row == 0) {
+            cell.textLabel.text = @"Загрузчик музыки";
+            cell.textLabel.textColor = [UIColor systemBlueColor];
+            cell.imageView.image = [UIImage systemImageNamed:@"music.note.list"];
+            cell.imageView.tintColor = [UIColor systemBlueColor];
+        } else {
+            NSInteger active = [VKSTMusicDownloader activeDownloadCount];
+            NSInteger failed = [VKSTMusicDownloader failedDownloadCount];
+            cell.textLabel.text = @"Очередь загрузок";
+            cell.imageView.image = [UIImage systemImageNamed:@"arrow.down.circle.fill"];
+            cell.imageView.tintColor = (active > 0) ? [UIColor systemOrangeColor] : (failed > 0 ? [UIColor systemRedColor] : [UIColor systemBlueColor]);
+            if (active > 0) {
+                cell.detailTextLabel.text = [NSString stringWithFormat:@"Активно: %ld", (long)active];
+            } else if (failed > 0) {
+                cell.detailTextLabel.text = [NSString stringWithFormat:@"Ошибок: %ld", (long)failed];
+            }
+        }
+    } else if (indexPath.section == VKSTSettingsSectionInvis) {
         UISwitch *sw = [[UISwitch alloc] init];
         if (indexPath.row == 0) {
             cell.textLabel.text = @"Нечиталка";
@@ -4271,7 +4817,12 @@ typedef NS_ENUM(NSInteger, VKSTSettingsSection) {
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (indexPath.section == VKSTSettingsSectionDock && indexPath.row == 0) {
+    if (indexPath.section == VKSTSettingsSectionMusic) {
+        UIViewController *vc = (indexPath.row == 0) ? [[VKSTMusicMenuViewController alloc] init] : [[VKSTDownloadsViewController alloc] init];
+        UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+        nav.modalPresentationStyle = UIModalPresentationPageSheet;
+        [self presentViewController:nav animated:YES completion:nil];
+    } else if (indexPath.section == VKSTSettingsSectionDock && indexPath.row == 0) {
         VKSTDockOrderViewController *orderVC = [[VKSTDockOrderViewController alloc] init];
         if (self.navigationController) {
             [self.navigationController pushViewController:orderVC animated:YES];
@@ -4325,6 +4876,13 @@ typedef NS_ENUM(NSInteger, VKSTSettingsSection) {
     __atomic_store_n(&gCachedBgPlayback, sender.isOn, __ATOMIC_RELEASE);
     [[NSUserDefaults standardUserDefaults] setBool:sender.isOn forKey:kPrefBgPlayback];
     VKSTLog(@"UI", @"toggle bgPlayback=%d", sender.isOn ? 1 : 0);
+}
+
+- (void)toggleLiquidGlassDock:(UISwitch *)sender {
+    __atomic_store_n(&gCachedLiquidGlassDock, sender.isOn, __ATOMIC_RELEASE);
+    [[NSUserDefaults standardUserDefaults] setBool:sender.isOn forKey:kPrefLiquidGlassDock];
+    VKSTRefreshTrackedDockBars();
+    VKSTLog(@"UI", @"toggle liquidGlassDock=%d", sender.isOn ? 1 : 0);
 }
 
 - (void)toggleAntiRead:(UISwitch *)sender {
@@ -4424,6 +4982,36 @@ typedef NS_ENUM(NSInteger, VKSTSettingsSection) {
     NSString *key = objc_getAssociatedObject(sender, "vkst_tab_key");
     if (![key isKindOfClass:[NSString class]] || key.length == 0) return;
 
+    if (sender.isOn && gMainTabController) {
+        NSString *nk = VKSTNormalizeTabKey(key);
+        id cached = gStockNewTabItemsByKey ? gStockNewTabItemsByKey[nk] : nil;
+        if (!cached) {
+            id built = VKSTCreateBuiltTabItemForKey(gMainTabController, nk);
+            if (built) {
+                if (!gStockNewTabItemsByKey) gStockNewTabItemsByKey = [NSMutableDictionary dictionary];
+                gStockNewTabItemsByKey[nk] = built;
+            } else {
+                sender.on = NO;
+                UINotificationFeedbackGenerator *nf = [[UINotificationFeedbackGenerator alloc] init];
+                [nf notificationOccurred:UINotificationFeedbackTypeWarning];
+                UITableViewHeaderFooterView *hdr = [self.tableView headerViewForSection:VKSTSettingsSectionDock];
+                if (hdr) {
+                    hdr.textLabel.text = @"Недоступно для этой панели";
+                    [hdr.textLabel sizeToFit];
+                    __weak typeof(self) weakSelf = self;
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                        UITableViewHeaderFooterView *h = [weakSelf.tableView headerViewForSection:VKSTSettingsSectionDock];
+                        if (h) {
+                            h.textLabel.text = [NSString stringWithFormat:@"Нижняя панель (%lu из 6)", (unsigned long)VKSTSelectedTabKeys().count];
+                            [h.textLabel sizeToFit];
+                        }
+                    });
+                }
+                return;
+            }
+        }
+    }
+
     BOOL ok = VKSTSetTabKeyEnabled(key, sender.isOn);
     if (!ok) {
         sender.on = !sender.isOn;
@@ -4468,12 +5056,14 @@ typedef NS_ENUM(NSInteger, VKSTSettingsSection) {
 + (instancetype)shared;
 - (void)openStealthFromSender:(id)sender;
 - (void)markDialogReadFromSender:(id)sender;
+- (void)popMusicScreenFromSender:(id)sender;
 - (void)handleDockTap:(UITapGestureRecognizer *)gr;
 - (void)handleDockLongPress:(UILongPressGestureRecognizer *)gr;
 @end
 
 static __weak UIViewController *gLastSettingsHostVC = nil;
 static __weak UIViewController *gLastDialogVC = nil;
+static __weak UIViewController *gLastMusicPushedVC = nil;
 
 @implementation VKSTSettingsInjector
 
@@ -4505,11 +5095,29 @@ static __weak UIViewController *gLastDialogVC = nil;
     });
 }
 
+- (void)popMusicScreenFromSender:(id)sender {
+    UIViewController *vc = gLastMusicPushedVC;
+    if (!vc) return;
+    if (vc.navigationController && vc.navigationController.viewControllers.count > 1) {
+        [vc.navigationController popViewControllerAnimated:YES];
+    } else if (vc.presentingViewController) {
+        [vc dismissViewControllerAnimated:YES completion:nil];
+    }
+    if (gUnifiedMusicTab) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [gUnifiedMusicTab updateHeaderBackButton];
+        });
+    }
+}
+
 - (void)markDialogReadFromSender:(id)sender {
     VKSTSetAllowReadWindow(5.0);
     UIViewController *dlg = gLastDialogVC;
     if (dlg) {
         [dlg viewDidAppear:NO];
+        for (UIViewController *child in [dlg.childViewControllers copy]) {
+            [child viewDidAppear:NO];
+        }
     }
     UIImpactFeedbackGenerator *haptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
     [haptic impactOccurred];
@@ -4634,6 +5242,231 @@ static void VKSTStripDockContextInteractions(UIView *v, NSInteger depth) {
     }
 }
 
+static NSHashTable *gTrackedDockBars = nil;
+
+static void VKSTCollectTabItemViews(UIView *root, UIView *bar, NSMutableArray<UIView *> *out, NSInteger depth) {
+    if (!root || depth > 4 || root.tag == 99410) return;
+    if (root != bar && !root.hidden && root.alpha > 0.05) {
+        NSString *cn = NSStringFromClass(root.class);
+        BOOL isItem = ([cn containsString:@"TabBarItem"] || [cn containsString:@"UITabBarButton"]);
+        if (!isItem && [root isKindOfClass:[UIControl class]] && root.bounds.size.width >= 28 && root.bounds.size.height >= 28) {
+            isItem = YES;
+        }
+        if (isItem) {
+            [out addObject:root];
+            return;
+        }
+    }
+    for (UIView *sub in root.subviews) {
+        VKSTCollectTabItemViews(sub, bar, out, depth + 1);
+    }
+}
+
+static BOOL VKSTViewContainsTabItems(UIView *v, UIView *bar) {
+    NSMutableArray<UIView *> *tmp = [NSMutableArray array];
+    VKSTCollectTabItemViews(v, bar, tmp, 0);
+    return tmp.count > 0;
+}
+
+static NSInteger VKSTActiveDockTabIndex(UIView *bar, NSArray<UIView *> *items) {
+    id host = gTabHostObject;
+    if (host) {
+        if ([host isKindOfClass:[UITabBarController class]]) {
+            NSUInteger idx = ((UITabBarController *)host).selectedIndex;
+            if (idx < items.count) return (NSInteger)idx;
+        } else if ([host respondsToSelector:@selector(selectedIndex)]) {
+            NSInteger idx = ((NSInteger (*)(id, SEL))objc_msgSend)(host, @selector(selectedIndex));
+            if (idx >= 0 && (NSUInteger)idx < items.count) return idx;
+        }
+    }
+    if ([bar isKindOfClass:[UITabBar class]]) {
+        UITabBar *tb = (UITabBar *)bar;
+        if (tb.selectedItem) {
+            NSUInteger idx = [tb.items indexOfObject:tb.selectedItem];
+            if (idx != NSNotFound && idx < items.count) return (NSInteger)idx;
+        }
+    }
+    for (NSUInteger i = 0; i < items.count; i++) {
+        UIView *it = items[i];
+        if ([it respondsToSelector:@selector(isSelected)]) {
+            BOOL sel = ((BOOL (*)(id, SEL))objc_msgSend)(it, @selector(isSelected));
+            if (sel) return (NSInteger)i;
+        }
+    }
+    return items.count > 0 ? 0 : NSNotFound;
+}
+
+static void VKSTApplyLiquidGlassToTabBar(UIView *bar) {
+    if (!bar || bar.bounds.size.width < 120 || bar.bounds.size.height < 30) return;
+    if (!gTrackedDockBars) gTrackedDockBars = [NSHashTable weakObjectsHashTable];
+    if (![gTrackedDockBars containsObject:bar]) [gTrackedDockBars addObject:bar];
+
+    UIView *container = objc_getAssociatedObject(bar, "vkst_lg_container");
+    if (!VKSTLiquidGlassDockEnabled()) {
+        if (container) container.hidden = YES;
+        UIColor *savedBg = objc_getAssociatedObject(bar, "vkst_lg_orig_bg");
+        if (savedBg) {
+            bar.backgroundColor = [savedBg isKindOfClass:[NSNull class]] ? nil : savedBg;
+            objc_setAssociatedObject(bar, "vkst_lg_orig_bg", nil, OBJC_ASSOCIATION_ASSIGN);
+        }
+        for (UIView *sub in bar.subviews) {
+            if (objc_getAssociatedObject(sub, "vkst_lg_hidden_bg") != nil) {
+                sub.hidden = NO;
+                sub.alpha = 1.0;
+                objc_setAssociatedObject(sub, "vkst_lg_hidden_bg", nil, OBJC_ASSOCIATION_ASSIGN);
+            }
+        }
+        return;
+    }
+
+    if (objc_getAssociatedObject(bar, "vkst_lg_orig_bg") == nil) {
+        objc_setAssociatedObject(bar, "vkst_lg_orig_bg", bar.backgroundColor ?: [NSNull null], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    bar.backgroundColor = [UIColor clearColor];
+    bar.opaque = NO;
+    bar.clipsToBounds = NO;
+
+    for (UIView *sub in bar.subviews) {
+        if (sub.tag == 99410) continue;
+        if (VKSTViewContainsTabItems(sub, bar)) continue;
+        NSString *sc = NSStringFromClass(sub.class);
+        BOOL isBgLike = [sub isKindOfClass:[UIVisualEffectView class]] ||
+                        [sc containsString:@"BarBackground"] ||
+                        [sc containsString:@"Shadow"] ||
+                        [sc containsString:@"Separator"] ||
+                        sub.bounds.size.height <= 2.5 ||
+                        sub.bounds.size.width >= bar.bounds.size.width * 0.85;
+        if (isBgLike) {
+            sub.hidden = YES;
+            sub.alpha = 0.0;
+            objc_setAssociatedObject(sub, "vkst_lg_hidden_bg", @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+    }
+
+    NSMutableArray<UIView *> *items = [NSMutableArray array];
+    VKSTCollectTabItemViews(bar, bar, items, 0);
+    [items sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
+        CGFloat ax = [a convertRect:a.bounds toView:bar].origin.x;
+        CGFloat bx = [b convertRect:b.bounds toView:bar].origin.x;
+        if (ax < bx) return NSOrderedAscending;
+        if (ax > bx) return NSOrderedDescending;
+        return NSOrderedSame;
+    }];
+
+    CGRect itemsRect = CGRectNull;
+    for (UIView *it in items) {
+        CGRect r = [it convertRect:it.bounds toView:bar];
+        itemsRect = CGRectIsNull(itemsRect) ? r : CGRectUnion(itemsRect, r);
+    }
+
+    CGFloat padX = 14.0;
+    CGFloat w = MAX(120.0, bar.bounds.size.width - padX * 2.0);
+    CGFloat topY = 2.0;
+    CGFloat h = 58.0;
+    if (!CGRectIsNull(itemsRect) && itemsRect.size.height >= 28.0) {
+        topY = MAX(0.0, itemsRect.origin.y - 4.0);
+        h = MIN(bar.bounds.size.height - topY, MAX(54.0, itemsRect.size.height + 8.0));
+    } else {
+        CGFloat safeB = bar.safeAreaInsets.bottom;
+        topY = MAX(2.0, bar.bounds.size.height - safeB - h - 2.0);
+    }
+    CGFloat radius = h * 0.5;
+    BOOL isDark = (bar.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+
+    UIVisualEffectView *glassView = nil;
+    UIView *pillView = nil;
+    if (!container) {
+        container = [[UIView alloc] initWithFrame:CGRectMake(padX, topY, w, h)];
+        container.tag = 99410;
+        container.userInteractionEnabled = NO;
+
+        Class glassCls = NSClassFromString(@"UIGlassEffect");
+        UIVisualEffect *eff = nil;
+        if (glassCls) {
+            SEL selStyle = NSSelectorFromString(@"effectWithStyle:");
+            if ([glassCls respondsToSelector:selStyle]) {
+                eff = ((id (*)(id, SEL, NSInteger))objc_msgSend)(glassCls, selStyle, 0);
+            }
+            if (!eff) eff = [[glassCls alloc] init];
+            SEL selInter = NSSelectorFromString(@"setInteractive:");
+            if (eff && [eff respondsToSelector:selInter]) {
+                ((void (*)(id, SEL, BOOL))objc_msgSend)(eff, selInter, YES);
+            }
+        }
+        if (!eff) {
+            eff = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterial];
+        }
+
+        glassView = [[UIVisualEffectView alloc] initWithEffect:eff];
+        glassView.tag = 99411;
+        glassView.userInteractionEnabled = NO;
+        glassView.clipsToBounds = YES;
+        [container addSubview:glassView];
+
+        pillView = [[UIView alloc] initWithFrame:CGRectZero];
+        pillView.tag = 99412;
+        pillView.userInteractionEnabled = NO;
+        pillView.hidden = YES;
+        [glassView.contentView addSubview:pillView];
+
+        [bar insertSubview:container atIndex:0];
+        objc_setAssociatedObject(bar, "vkst_lg_container", container, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else {
+        glassView = (UIVisualEffectView *)[container viewWithTag:99411];
+        pillView = [container viewWithTag:99412];
+    }
+
+    container.hidden = NO;
+    container.frame = CGRectMake(padX, topY, w, h);
+    container.layer.shadowColor = [UIColor blackColor].CGColor;
+    container.layer.shadowOpacity = isDark ? 0.36f : 0.14f;
+    container.layer.shadowRadius = 18.0f;
+    container.layer.shadowOffset = CGSizeMake(0.0, 6.0);
+    container.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:container.bounds cornerRadius:radius].CGPath;
+    [bar sendSubviewToBack:container];
+
+    glassView.frame = container.bounds;
+    glassView.layer.cornerRadius = radius;
+    glassView.layer.cornerCurve = kCACornerCurveContinuous;
+    glassView.layer.borderWidth = 1.0 / [UIScreen mainScreen].scale;
+    glassView.layer.borderColor = (isDark ? [[UIColor whiteColor] colorWithAlphaComponent:0.20] : [[UIColor whiteColor] colorWithAlphaComponent:0.55]).CGColor;
+
+    NSInteger activeIdx = VKSTActiveDockTabIndex(bar, items);
+    if (activeIdx != NSNotFound && (NSUInteger)activeIdx < items.count) {
+        UIView *activeItem = items[(NSUInteger)activeIdx];
+        CGRect ir = [activeItem convertRect:activeItem.bounds toView:glassView.contentView];
+        CGFloat pillH = MAX(42.0, h - 8.0);
+        CGFloat pillW = MAX(56.0, MIN(ir.size.width + 6.0, w - 12.0));
+        CGFloat pillX = MAX(4.0, MIN(w - pillW - 4.0, CGRectGetMidX(ir) - pillW * 0.5));
+        CGRect targetFrame = CGRectMake(pillX, (h - pillH) * 0.5, pillW, pillH);
+        pillView.backgroundColor = isDark ? [[UIColor whiteColor] colorWithAlphaComponent:0.16] : [[UIColor blackColor] colorWithAlphaComponent:0.07];
+        pillView.layer.cornerRadius = pillH * 0.5;
+        pillView.layer.cornerCurve = kCACornerCurveContinuous;
+        if (pillView.hidden || CGRectIsEmpty(pillView.frame)) {
+            pillView.frame = targetFrame;
+            pillView.hidden = NO;
+        } else if (!CGRectEqualToRect(pillView.frame, targetFrame)) {
+            [UIView animateWithDuration:0.36 delay:0.0 usingSpringWithDamping:0.78 initialSpringVelocity:0.6 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+                pillView.frame = targetFrame;
+            } completion:nil];
+        }
+    } else {
+        pillView.hidden = YES;
+    }
+}
+
+static void VKSTRefreshTrackedDockBars(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (gTrackedDockBars) {
+            for (UIView *bar in [gTrackedDockBars allObjects]) {
+                VKSTApplyLiquidGlassToTabBar(bar);
+            }
+        }
+        gDidAttachDockRecognizer = NO;
+        VKSTAttachDockTapIfNeeded();
+    });
+}
+
 static void VKSTAttachDockTapInTree(UIView *v, NSInteger depth) {
     if (!v || depth > 8) return;
     NSString *cls = NSStringFromClass(v.class).lowercaseString;
@@ -4650,16 +5483,7 @@ static void VKSTAttachDockTapInTree(UIView *v, NSInteger depth) {
             [v addGestureRecognizer:lp];
             objc_setAssociatedObject(v, "vkst_dock_longpress", lp, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
-        if (objc_getAssociatedObject(v, "vkst_dock_5tap") == nil) {
-            UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:[VKSTSettingsInjector shared]
-                                                                                  action:@selector(handleDockTap:)];
-            tap.cancelsTouchesInView = NO;
-            tap.delaysTouchesBegan = NO;
-            tap.delaysTouchesEnded = NO;
-            tap.delegate = [VKSTSettingsInjector shared];
-            [v addGestureRecognizer:tap];
-            objc_setAssociatedObject(v, "vkst_dock_5tap", tap, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
+        VKSTApplyLiquidGlassToTabBar(v);
         gDidAttachDockRecognizer = YES;
         return;
     }
@@ -5494,6 +6318,8 @@ static void VKSTUpdateDialogEyeButton(UIViewController *vc) {
             btn.layer.cornerRadius = 18;
             btn.accessibilityLabel = @"Отметить прочитанным";
             btn.translatesAutoresizingMaskIntoConstraints = NO;
+            btn.userInteractionEnabled = YES;
+            btn.layer.zPosition = 9999;
             [btn addTarget:[VKSTSettingsInjector shared]
                     action:@selector(markDialogReadFromSender:)
           forControlEvents:UIControlEventTouchUpInside];
@@ -5508,6 +6334,8 @@ static void VKSTUpdateDialogEyeButton(UIViewController *vc) {
             floatEye = btn;
         }
         floatEye.hidden = NO;
+        floatEye.userInteractionEnabled = YES;
+        floatEye.layer.zPosition = 9999;
         [vc.view bringSubviewToFront:floatEye];
     }
 }
@@ -5522,7 +6350,7 @@ static void VKSTShowWelcomeOrPostLoginIfNeeded(UIViewController *host) {
 
     if (!welcomeDone) {
         showing = YES;
-        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"VK Mod v1.2"
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"VK Mod v1.3.3"
                                                                     message:@"Мод для ВКонтакте: невидимка (нечиталка и неписалка), музыка со скачиванием и загрузкой в Яндекс Музыку, настройка вкладок, без рекламы и телеметрии.\n\nАвтор: alexl2004 (github.com/alexl2004games)"
                                                              preferredStyle:UIAlertControllerStyleAlert];
         [ac addAction:[UIAlertAction actionWithTitle:@"Продолжить" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
@@ -5566,20 +6394,126 @@ static void VKSTShowWelcomeOrPostLoginIfNeeded(UIViewController *host) {
     }
 }
 
+static BOOL VKSTIsDescendantOfUnifiedMusicTab(UIViewController *vc) {
+    if (!vc || !gUnifiedMusicTab) return NO;
+    UIViewController *cur = vc;
+    NSInteger depth = 0;
+    while (cur && depth < 16) {
+        if (cur == gUnifiedMusicTab || cur == gUnifiedMusicTab.originalMusicController) return YES;
+        cur = cur.parentViewController;
+        depth++;
+    }
+    return NO;
+}
+
+static BOOL VKSTIsPlaylistOrMusicScreen(UIViewController *vc) {
+    if (!vc || [vc isKindOfClass:[UINavigationController class]] || [vc isKindOfClass:[UITabBarController class]]) return NO;
+    NSString *cls = NSStringFromClass(vc.class).lowercaseString;
+    if ([cls containsString:@"player"] || [cls containsString:@"mini"] || [cls containsString:@"alert"] || [cls containsString:@"sheet"]) return NO;
+    return ([cls containsString:@"playlist"] || [cls containsString:@"album"] || [cls containsString:@"tracklist"] || [cls containsString:@"audio"] || [cls containsString:@"music"]);
+}
+
+static void VKSTUpdateMusicFloatBackButton(UIViewController *vc) {
+    if (!vc || !vc.isViewLoaded) return;
+    UIButton *floatBack = objc_getAssociatedObject(vc, "vkst_music_float_back");
+    BOOL insideUnified = VKSTIsDescendantOfUnifiedMusicTab(vc);
+    BOOL navBarHidden = (!vc.navigationController ||
+                         vc.navigationController.navigationBarHidden ||
+                         vc.navigationController.navigationBar.hidden ||
+                         vc.navigationController.navigationBar.alpha < 0.1);
+    BOOL canPop = (vc.navigationController != nil && vc.navigationController.viewControllers.count > 1);
+    if (insideUnified || !canPop || !navBarHidden) {
+        if (floatBack) floatBack.hidden = YES;
+        return;
+    }
+    gLastMusicPushedVC = vc;
+    if (!floatBack) {
+        UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
+        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightSemibold];
+        [btn setImage:[UIImage systemImageNamed:@"chevron.left" withConfiguration:cfg] forState:UIControlStateNormal];
+        btn.tintColor = [UIColor labelColor];
+        btn.backgroundColor = [[UIColor secondarySystemBackgroundColor] colorWithAlphaComponent:0.92];
+        btn.layer.cornerRadius = 18;
+        btn.accessibilityLabel = @"Назад";
+        btn.translatesAutoresizingMaskIntoConstraints = NO;
+        btn.userInteractionEnabled = YES;
+        btn.layer.zPosition = 9999;
+        [btn addTarget:[VKSTSettingsInjector shared]
+                action:@selector(popMusicScreenFromSender:)
+      forControlEvents:UIControlEventTouchUpInside];
+        [vc.view addSubview:btn];
+        [NSLayoutConstraint activateConstraints:@[
+            [btn.topAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.topAnchor constant:8],
+            [btn.leadingAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.leadingAnchor constant:12],
+            [btn.widthAnchor constraintEqualToConstant:36],
+            [btn.heightAnchor constraintEqualToConstant:36]
+        ]];
+        objc_setAssociatedObject(vc, "vkst_music_float_back", btn, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        floatBack = btn;
+    }
+    floatBack.hidden = NO;
+    floatBack.userInteractionEnabled = YES;
+    floatBack.layer.zPosition = 9999;
+    [vc.view bringSubviewToFront:floatBack];
+}
+
+static void VKSTScheduleUnifiedMusicBackUpdate(void) {
+    if (!gUnifiedMusicTab) return;
+    if ([NSThread isMainThread]) {
+        [gUnifiedMusicTab updateHeaderBackButton];
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [gUnifiedMusicTab updateHeaderBackButton];
+    });
+    for (NSNumber *delay in @[@0.15, @0.45]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [gUnifiedMusicTab updateHeaderBackButton];
+        });
+    }
+}
+
+static BOOL VKSTClassHasOwnMethod(Class cls, SEL sel) {
+    if (!cls || !sel) return NO;
+    Method m = class_getInstanceMethod(cls, sel);
+    if (!m) return NO;
+    Class sup = class_getSuperclass(cls);
+    if (!sup) return YES;
+    Method sm = class_getInstanceMethod(sup, sel);
+    return (!sm || method_getImplementation(m) != method_getImplementation(sm));
+}
+
 static void (*gOrigVCViewDidAppear)(id, SEL, BOOL) = NULL;
 static void VKST_vcViewDidAppear(UIViewController *self, SEL _cmd, BOOL animated) {
     if (gOrigVCViewDidAppear) gOrigVCViewDidAppear(self, _cmd, animated);
     if (!gDidAttachDockRecognizer) VKSTAttachDockTapIfNeeded();
+    if (gUnifiedMusicTab) {
+        [gUnifiedMusicTab updateHeaderBackButton];
+    }
     if (!self.isViewLoaded || self.view.bounds.size.height < 300) return;
     NSString *cls = NSStringFromClass(self.class);
     if ([cls hasPrefix:@"UI"] || [cls hasPrefix:@"_UI"] || [cls hasPrefix:@"VKST"] || [cls hasPrefix:@"VKStealth"]) return;
     VKSTShowWelcomeOrPostLoginIfNeeded(self);
     if (VKSTIsVKSettingsScreen(self)) {
         VKSTInjectIntoSettingsScreen(self);
-    } else if (VKSTIsDialogScreen(self)) {
-        VKSTUpdateDialogEyeButton(self);
+    } else if (VKSTIsPlaylistOrMusicScreen(self)) {
+        VKSTUpdateMusicFloatBackButton(self);
     } else {
         VKSTCleanMenuIfNeeded(self);
+    }
+}
+
+static void (*gOrigVCViewDidLayoutSubviews)(id, SEL) = NULL;
+static void VKST_vcViewDidLayoutSubviews(UIViewController *self, SEL _cmd) {
+    if (gOrigVCViewDidLayoutSubviews) gOrigVCViewDidLayoutSubviews(self, _cmd);
+    if (!self.isViewLoaded) return;
+    UIView *floatBack = objc_getAssociatedObject(self, "vkst_music_float_back");
+    if ([floatBack isKindOfClass:[UIView class]] && !floatBack.hidden && floatBack.superview == self.view) {
+        floatBack.layer.zPosition = 9999;
+        [self.view bringSubviewToFront:floatBack];
+    }
+    UIView *newDesignBtn = objc_getAssociatedObject(self, "vkst_newdesign_btn");
+    if ([newDesignBtn isKindOfClass:[UIView class]] && !newDesignBtn.hidden && newDesignBtn.superview == self.view) {
+        [self.view bringSubviewToFront:newDesignBtn];
     }
 }
 
@@ -5747,11 +6681,13 @@ static void VKSTEnsurePlaybackAudioSession(void) {
         [cat isEqualToString:AVAudioSessionCategoryRecord]) {
         return;
     }
+    if ([cat isEqualToString:AVAudioSessionCategoryPlayback] &&
+        (session.categoryOptions & AVAudioSessionCategoryOptionMixWithOthers) == 0) {
+        return;
+    }
     AVAudioSessionMode mode = session.mode ?: AVAudioSessionModeDefault;
     AVAudioSessionCategoryOptions opts = session.categoryOptions & ~AVAudioSessionCategoryOptionMixWithOthers;
-    if (![cat isEqualToString:AVAudioSessionCategoryPlayback] || (session.categoryOptions & AVAudioSessionCategoryOptionMixWithOthers) != 0) {
-        [session setCategory:AVAudioSessionCategoryPlayback mode:mode options:opts error:nil];
-    }
+    [session setCategory:AVAudioSessionCategoryPlayback mode:mode options:opts error:nil];
     [session setActive:YES error:nil];
 }
 
@@ -5857,6 +6793,17 @@ static BOOL VKST_AudioSessionSetActiveOptErr(AVAudioSession *self, SEL _cmd, BOO
 static void VKSTTrackAVPlayer(AVPlayer *p) {
     if (!p || !gTrackedAVPlayers) return;
     @synchronized(gTrackedAVPlayers) {
+        if (gTrackedAVPlayers.count > 64) {
+            NSMutableArray *toRemove = [NSMutableArray array];
+            for (AVPlayer *existing in gTrackedAVPlayers) {
+                if (existing != p && existing.rate < 0.01f && existing.currentItem == nil) {
+                    [toRemove addObject:existing];
+                }
+            }
+            for (AVPlayer *rm in toRemove) {
+                [gTrackedAVPlayers removeObject:rm];
+            }
+        }
         [gTrackedAVPlayers addObject:p];
     }
 }
@@ -5889,7 +6836,7 @@ static BOOL VKSTShouldBlockBgPauseForPlayer(AVPlayer *p) {
 
 static void VKST_AVPlayerPlay(AVPlayer *self, SEL _cmd) {
     VKSTTrackAVPlayer(self);
-    objc_setAssociatedObject(self, "vkst_last_play_time", @(CFAbsoluteTimeGetCurrent()), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, "vkst_last_play_time", @(CFAbsoluteTimeGetCurrent()), OBJC_ASSOCIATION_RETAIN);
     if (VKSTBgPlaybackEnabled() && !self.muted && self.volume > 0.01f) {
         VKSTEnsurePlaybackAudioSession();
     }
@@ -5917,7 +6864,7 @@ static void VKST_AVPlayerPause(AVPlayer *self, SEL _cmd) {
 static void VKST_AVPlayerSetRate(AVPlayer *self, SEL _cmd, float rate) {
     if (rate > 0.01f) {
         VKSTTrackAVPlayer(self);
-        objc_setAssociatedObject(self, "vkst_last_play_time", @(CFAbsoluteTimeGetCurrent()), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(self, "vkst_last_play_time", @(CFAbsoluteTimeGetCurrent()), OBJC_ASSOCIATION_RETAIN);
         if (VKSTBgPlaybackEnabled() && !self.muted && self.volume > 0.01f) {
             VKSTEnsurePlaybackAudioSession();
         }
@@ -5932,7 +6879,7 @@ static void VKST_AVPlayerSetRate(AVPlayer *self, SEL _cmd, float rate) {
 static void VKST_AVPlayerPlayImmediatelyAtRate(AVPlayer *self, SEL _cmd, float rate) {
     if (rate > 0.01f) {
         VKSTTrackAVPlayer(self);
-        objc_setAssociatedObject(self, "vkst_last_play_time", @(CFAbsoluteTimeGetCurrent()), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(self, "vkst_last_play_time", @(CFAbsoluteTimeGetCurrent()), OBJC_ASSOCIATION_RETAIN);
         if (VKSTBgPlaybackEnabled() && !self.muted && self.volume > 0.01f) {
             VKSTEnsurePlaybackAudioSession();
         }
@@ -5948,12 +6895,23 @@ static void VKST_AVPlayerLayerSetPlayer(AVPlayerLayer *self, SEL _cmd, AVPlayer 
     if (player) {
         if (gTrackedAVPlayerLayers) {
             @synchronized(gTrackedAVPlayerLayers) {
+                if (gTrackedAVPlayerLayers.count > 64) {
+                    NSMutableArray *toRemove = [NSMutableArray array];
+                    for (AVPlayerLayer *existing in gTrackedAVPlayerLayers) {
+                        if (existing != self && existing.superlayer == nil && existing.player == nil) {
+                            [toRemove addObject:existing];
+                        }
+                    }
+                    for (AVPlayerLayer *rm in toRemove) {
+                        [gTrackedAVPlayerLayers removeObject:rm];
+                    }
+                }
                 [gTrackedAVPlayerLayers addObject:self];
             }
         }
         VKSTTrackAVPlayer(player);
         if (player.rate > 0.01f) {
-            objc_setAssociatedObject(player, "vkst_last_play_time", @(CFAbsoluteTimeGetCurrent()), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(player, "vkst_last_play_time", @(CFAbsoluteTimeGetCurrent()), OBJC_ASSOCIATION_RETAIN);
         }
         if (objc_getAssociatedObject(self, "vkst_bg_saved_player") != nil) {
             objc_setAssociatedObject(self, "vkst_bg_saved_player", nil, OBJC_ASSOCIATION_ASSIGN);
@@ -6436,13 +7394,21 @@ static void VKSTInstallBgPlaybackHooks(void) {
         VKSTHandleBgLifecycleWillResign();
     }];
     [nc addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
+        gLastBackgroundEnterTime = CFAbsoluteTimeGetCurrent();
         VKSTHandleBgLifecycleDidEnterBg();
+        VKSTLog(@"APP", @"didEnterBackground");
+        [VKSTLogger refreshConnectionState:@"didEnterBackground"];
     }];
     [nc addObserverForName:UIApplicationWillEnterForegroundNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
         VKSTRestoreForegroundLayers(NO);
+        VKSTRecoverNetworkAfterBackground();
+        VKSTLog(@"APP", @"willEnterForeground");
+        [VKSTLogger refreshConnectionState:@"willEnterForeground"];
     }];
     [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
         VKSTRestoreForegroundLayers(YES);
+        VKSTLog(@"APP", @"didBecomeActive");
+        [VKSTLogger refreshConnectionState:@"didBecomeActive"];
     }];
 }
 
@@ -6536,6 +7502,22 @@ static void VKStealthTweakInit(void) {
             }
         }
 
+        for (NSString *tbName in @[@"DSUITabBarView", @"VATabbar", @"UITabBar"]) {
+            Class tbCls = NSClassFromString(tbName);
+            if (!tbCls) continue;
+            SEL sLay = @selector(layoutSubviews);
+            if (VKSTClassHasOwnMethod(tbCls, sLay)) {
+                IMP origLay = method_getImplementation(class_getInstanceMethod(tbCls, sLay));
+                IMP replLay = imp_implementationWithBlock(^(UIView *self) {
+                    if (origLay) ((void (*)(id, SEL))origLay)(self, sLay);
+                    if (VKSTLiquidGlassDockEnabled() && self.bounds.size.width > 120 && self.bounds.size.height > 30 && self.bounds.size.height < 130) {
+                        VKSTApplyLiquidGlassToTabBar(self);
+                    }
+                });
+                VKSTHookInstanceMethod(tbCls, sLay, replLay, NULL);
+            }
+        }
+
         Class dsuiBarViewCls = NSClassFromString(@"DSUITabBarView");
         if (dsuiBarViewCls) {
             Method mCtx = class_getInstanceMethod(dsuiBarViewCls, NSSelectorFromString(@"contextMenuInteraction:configurationForMenuAtLocation:"));
@@ -6612,10 +7594,236 @@ static void VKStealthTweakInit(void) {
             }
         }
 
+        Method mSwipeCfg = class_getClassMethod([UISwipeActionsConfiguration class], @selector(configurationWithActions:));
+        if (mSwipeCfg) {
+            IMP origSwipe = method_getImplementation(mSwipeCfg);
+            IMP replSwipe = imp_implementationWithBlock(^UISwipeActionsConfiguration *(id self, NSArray<UIContextualAction *> *actions) {
+                if (!VKSTAntiReadEnabled() || actions.count == 0) {
+                    return ((UISwipeActionsConfiguration *(*)(id, SEL, NSArray *))origSwipe)(self, @selector(configurationWithActions:), actions);
+                }
+                BOOL looksLikeChatSwipe = NO;
+                BOOL hasReadAction = NO;
+                NSMutableArray<UIContextualAction *> *mutActions = [NSMutableArray arrayWithCapacity:actions.count + 1];
+                for (UIContextualAction *act in actions) {
+                    NSString *tl = [act.title ?: @"" lowercaseString];
+                    if ([tl containsString:@"звук"] || [tl containsString:@"удалить"] || [tl containsString:@"архив"] ||
+                        [tl containsString:@"закреп"] || [tl containsString:@"прочит"] ||
+                        [tl containsString:@"mute"] || [tl containsString:@"delete"] ||
+                        [tl containsString:@"archive"] || [tl isEqualToString:@"read"] || [tl isEqualToString:@"unread"]) {
+                        looksLikeChatSwipe = YES;
+                    }
+                    BOOL isReadBtn = (([tl containsString:@"прочит"] && ![tl containsString:@"не прочит"] && ![tl containsString:@"непрочит"]) ||
+                                      [tl isEqualToString:@"read"] || [tl isEqualToString:@"mark as read"]);
+                    if (isReadBtn) {
+                        hasReadAction = YES;
+                        UIContextualActionHandler origHandler = [act.handler copy];
+                        UIContextualAction *wrapped = [UIContextualAction contextualActionWithStyle:act.style title:act.title handler:^(UIContextualAction *a, UIView *srcView, void (^completion)(BOOL)) {
+                            VKSTSetAllowReadWindow(6.0);
+                            if (origHandler) origHandler(a, srcView, completion);
+                            else if (completion) completion(YES);
+                        }];
+                        wrapped.image = act.image;
+                        wrapped.backgroundColor = act.backgroundColor;
+                        [mutActions addObject:wrapped];
+                    } else {
+                        [mutActions addObject:act];
+                    }
+                }
+                if (looksLikeChatSwipe && !hasReadAction) {
+                    UIContextualAction *readAct = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"Прочитать" handler:^(UIContextualAction *a, UIView *srcView, void (^completion)(BOOL)) {
+                        VKSTSetAllowReadWindow(6.0);
+                        UITableViewCell *foundCell = nil;
+                        UITableView *foundTable = nil;
+                        UIView *cur = srcView;
+                        while (cur) {
+                            if (!foundCell && [cur isKindOfClass:[UITableViewCell class]]) foundCell = (UITableViewCell *)cur;
+                            if (!foundTable && [cur isKindOfClass:[UITableView class]]) foundTable = (UITableView *)cur;
+                            cur = cur.superview;
+                        }
+                        if (!foundCell && foundTable) {
+                            for (UITableViewCell *c in foundTable.visibleCells) {
+                                if (c.frame.origin.x < -5.0 || c.showingDeleteConfirmation) { foundCell = c; break; }
+                            }
+                        }
+                        if (!foundCell) {
+                            UIWindow *kw = VKSTFindKeyWindow();
+                            NSMutableArray<UIView *> *q = kw ? [NSMutableArray arrayWithObject:kw] : [NSMutableArray array];
+                            while (q.count > 0) {
+                                UIView *v = q.firstObject;
+                                [q removeObjectAtIndex:0];
+                                if ([v isKindOfClass:[UITableView class]]) {
+                                    UITableView *tv = (UITableView *)v;
+                                    for (UITableViewCell *c in tv.visibleCells) {
+                                        if (c.frame.origin.x < -5.0 || c.showingDeleteConfirmation) { foundCell = c; foundTable = tv; break; }
+                                    }
+                                    if (foundCell) break;
+                                }
+                                [q addObjectsFromArray:v.subviews];
+                            }
+                        }
+                        long long peerId = 0;
+                        NSArray *keys = @[@"peerId", @"peer_id", @"dialogId", @"dialog_id", @"chatId", @"conversationId"];
+                        NSArray *holders = @[@"viewModel", @"model", @"dialog", @"conversation", @"item"];
+                        NSMutableArray *objs = [NSMutableArray array];
+                        if (foundCell) [objs addObject:foundCell];
+                        for (NSString *hk in holders) {
+                            SEL hs = NSSelectorFromString(hk);
+                            if (foundCell && [foundCell respondsToSelector:hs]) {
+                                id subObj = ((id (*)(id, SEL))objc_msgSend)(foundCell, hs);
+                                if (subObj) [objs addObject:subObj];
+                            }
+                        }
+                        for (id obj in objs) {
+                            for (NSString *pk in keys) {
+                                SEL ps = NSSelectorFromString(pk);
+                                if ([obj respondsToSelector:ps]) {
+                                    NSMethodSignature *sig = [obj methodSignatureForSelector:ps];
+                                    if (sig && sig.methodReturnLength > 0 && sig.methodReturnType[0] != '@' && sig.methodReturnType[0] != '#') {
+                                        long long val = ((long long (*)(id, SEL))objc_msgSend)(obj, ps);
+                                        if (val != 0) { peerId = val; break; }
+                                    }
+                                }
+                            }
+                            if (peerId != 0) break;
+                        }
+                        if (peerId != 0) {
+                            NSDictionary<NSString *, NSString *> *sess = VKSTCopyVKAPISessionParams();
+                            NSString *token = sess[@"token"];
+                            NSString *authHdr = sess[@"auth"];
+                            if (token.length > 0 || authHdr.length > 0) {
+                                NSString *host = sess[@"host"].length > 0 ? sess[@"host"] : @"api.vk.ru";
+                                NSURL *u = [NSURL URLWithString:[NSString stringWithFormat:@"https://%@/method/messages.markAsRead", host]];
+                                if (u) {
+                                    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:u];
+                                    req.HTTPMethod = @"POST";
+                                    [NSURLProtocol setProperty:@YES forKey:@"vkst_internal_music" inRequest:req];
+                                    [req setValue:@"application/x-www-form-urlencoded; charset=UTF-8" forHTTPHeaderField:@"Content-Type"];
+                                    if (sess[@"ua"].length > 0) [req setValue:sess[@"ua"] forHTTPHeaderField:@"User-Agent"];
+                                    if (authHdr.length > 0 && token.length == 0) [req setValue:authHdr forHTTPHeaderField:@"Authorization"];
+                                    NSString *ver = sess[@"v"].length > 0 ? sess[@"v"] : @"5.199";
+                                    NSString *body = [NSString stringWithFormat:@"peer_id=%lld&mark_conversation_as_read=1&v=%@", peerId, ver];
+                                    if (token.length > 0) body = [body stringByAppendingFormat:@"&access_token=%@", token];
+                                    req.HTTPBody = [body dataUsingEncoding:NSUTF8StringEncoding];
+                                    [[[NSURLSession sharedSession] dataTaskWithRequest:req] resume];
+                                }
+                            }
+                        } else if (foundTable && foundCell) {
+                            NSIndexPath *ip = [foundTable indexPathForCell:foundCell];
+                            if (ip && [foundTable.delegate respondsToSelector:@selector(tableView:didSelectRowAtIndexPath:)]) {
+                                dispatch_async(dispatch_get_main_queue(), ^{
+                                    [foundTable.delegate tableView:foundTable didSelectRowAtIndexPath:ip];
+                                });
+                            }
+                        }
+                        UIImpactFeedbackGenerator *hf = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+                        [hf impactOccurred];
+                        if (completion) completion(YES);
+                    }];
+                    readAct.backgroundColor = [UIColor systemBlueColor];
+                    readAct.image = [UIImage systemImageNamed:@"checkmark.message.fill"];
+                    [mutActions addObject:readAct];
+                }
+                return ((UISwipeActionsConfiguration *(*)(id, SEL, NSArray *))origSwipe)(self, @selector(configurationWithActions:), looksLikeChatSwipe ? mutActions : actions);
+            });
+            method_setImplementation(mSwipeCfg, replSwipe);
+        }
+
         Method mAppear = class_getInstanceMethod([UIViewController class], @selector(viewDidAppear:));
         if (mAppear) {
             gOrigVCViewDidAppear = (void (*)(id, SEL, BOOL))method_getImplementation(mAppear);
             method_setImplementation(mAppear, (IMP)VKST_vcViewDidAppear);
+        }
+        Method mLayout = class_getInstanceMethod([UIViewController class], @selector(viewDidLayoutSubviews));
+        if (mLayout) {
+            gOrigVCViewDidLayoutSubviews = (void (*)(id, SEL))method_getImplementation(mLayout);
+            method_setImplementation(mLayout, (IMP)VKST_vcViewDidLayoutSubviews);
+        }
+        if (VKSTUnifiedMusicTabEnabled()) {
+            for (NSString *cn in @[@"VKMNavigationController", @"VANavigationController", @"UINavigationController"]) {
+                Class nc = NSClassFromString(cn);
+                if (!nc) continue;
+                SEL sPush1 = NSSelectorFromString(@"pushViewController:");
+                if (VKSTClassHasOwnMethod(nc, sPush1)) {
+                    IMP orig = method_getImplementation(class_getInstanceMethod(nc, sPush1));
+                    IMP repl = imp_implementationWithBlock(^(id self, UIViewController *vc) {
+                        if (orig) ((void (*)(id, SEL, UIViewController *))orig)(self, sPush1, vc);
+                        VKSTScheduleUnifiedMusicBackUpdate();
+                    });
+                    VKSTHookInstanceMethod(nc, sPush1, repl, NULL);
+                }
+                SEL sPush2 = @selector(pushViewController:animated:);
+                if (VKSTClassHasOwnMethod(nc, sPush2)) {
+                    IMP orig = method_getImplementation(class_getInstanceMethod(nc, sPush2));
+                    IMP repl = imp_implementationWithBlock(^(id self, UIViewController *vc, BOOL animated) {
+                        if (orig) ((void (*)(id, SEL, UIViewController *, BOOL))orig)(self, sPush2, vc, animated);
+                        VKSTScheduleUnifiedMusicBackUpdate();
+                    });
+                    VKSTHookInstanceMethod(nc, sPush2, repl, NULL);
+                }
+                SEL sPush3 = NSSelectorFromString(@"pushViewController:animated:completion:");
+                if (VKSTClassHasOwnMethod(nc, sPush3)) {
+                    IMP orig = method_getImplementation(class_getInstanceMethod(nc, sPush3));
+                    IMP repl = imp_implementationWithBlock(^(id self, UIViewController *vc, BOOL animated, id completion) {
+                        if (orig) ((void (*)(id, SEL, UIViewController *, BOOL, id))orig)(self, sPush3, vc, animated, completion);
+                        VKSTScheduleUnifiedMusicBackUpdate();
+                    });
+                    VKSTHookInstanceMethod(nc, sPush3, repl, NULL);
+                }
+                SEL sSet1 = NSSelectorFromString(@"setViewControllers:");
+                if (VKSTClassHasOwnMethod(nc, sSet1)) {
+                    IMP orig = method_getImplementation(class_getInstanceMethod(nc, sSet1));
+                    IMP repl = imp_implementationWithBlock(^(id self, NSArray<UIViewController *> *vcs) {
+                        if (orig) ((void (*)(id, SEL, NSArray<UIViewController *> *))orig)(self, sSet1, vcs);
+                        VKSTScheduleUnifiedMusicBackUpdate();
+                    });
+                    VKSTHookInstanceMethod(nc, sSet1, repl, NULL);
+                }
+                SEL sSet2 = @selector(setViewControllers:animated:);
+                if (VKSTClassHasOwnMethod(nc, sSet2)) {
+                    IMP orig = method_getImplementation(class_getInstanceMethod(nc, sSet2));
+                    IMP repl = imp_implementationWithBlock(^(id self, NSArray<UIViewController *> *vcs, BOOL animated) {
+                        if (orig) ((void (*)(id, SEL, NSArray<UIViewController *> *, BOOL))orig)(self, sSet2, vcs, animated);
+                        VKSTScheduleUnifiedMusicBackUpdate();
+                    });
+                    VKSTHookInstanceMethod(nc, sSet2, repl, NULL);
+                }
+                for (NSValue *selVal in @[[NSValue valueWithPointer:@selector(popViewControllerAnimated:)], [NSValue valueWithPointer:@selector(popToRootViewControllerAnimated:)]]) {
+                    SEL s = (SEL)[selVal pointerValue];
+                    if (VKSTClassHasOwnMethod(nc, s)) {
+                        Method m = class_getInstanceMethod(nc, s);
+                        const char *enc = method_getTypeEncoding(m);
+                        IMP orig = method_getImplementation(m);
+                        IMP repl = (enc && enc[0] == 'v')
+                            ? imp_implementationWithBlock(^(id self, BOOL animated) {
+                                if (orig) ((void (*)(id, SEL, BOOL))orig)(self, s, animated);
+                                VKSTScheduleUnifiedMusicBackUpdate();
+                            })
+                            : imp_implementationWithBlock(^id(id self, BOOL animated) {
+                                id res = orig ? ((id (*)(id, SEL, BOOL))orig)(self, s, animated) : nil;
+                                VKSTScheduleUnifiedMusicBackUpdate();
+                                return res;
+                            });
+                        VKSTHookInstanceMethod(nc, s, repl, NULL);
+                    }
+                }
+                SEL sPopTo = @selector(popToViewController:animated:);
+                if (VKSTClassHasOwnMethod(nc, sPopTo)) {
+                    Method m = class_getInstanceMethod(nc, sPopTo);
+                    const char *enc = method_getTypeEncoding(m);
+                    IMP orig = method_getImplementation(m);
+                    IMP repl = (enc && enc[0] == 'v')
+                        ? imp_implementationWithBlock(^(id self, UIViewController *vc, BOOL animated) {
+                            if (orig) ((void (*)(id, SEL, UIViewController *, BOOL))orig)(self, sPopTo, vc, animated);
+                            VKSTScheduleUnifiedMusicBackUpdate();
+                        })
+                        : imp_implementationWithBlock(^id(id self, UIViewController *vc, BOOL animated) {
+                            id res = orig ? ((id (*)(id, SEL, UIViewController *, BOOL))orig)(self, sPopTo, vc, animated) : nil;
+                            VKSTScheduleUnifiedMusicBackUpdate();
+                            return res;
+                        });
+                    VKSTHookInstanceMethod(nc, sPopTo, repl, NULL);
+                }
+            }
         }
         Method mColLayout = class_getInstanceMethod([UICollectionView class], @selector(layoutSubviews));
         if (mColLayout) {
@@ -6945,6 +8153,8 @@ static void VKStealthTweakInit(void) {
 
         VKSTInstallBgPlaybackHooks();
         VKSTInstallClipsAdHooks();
+        VKSTInstallDisableVPNChecks();
+        [VKSTLogger startConnectionMonitoringIfNeeded];
 
         VKSTLog(@"INIT", @"hooks kitClient=%d kitResp=%d mp=%d mpSer=%d dsui=%d vaTab=%d svcLoc=%d mosaic=%d yma=%d",
                 kitClient != nil, kitResp != nil, mpCls != nil, mpSerCls != nil, dsuiCfg != nil,

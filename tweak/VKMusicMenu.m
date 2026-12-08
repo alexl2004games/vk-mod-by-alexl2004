@@ -3778,6 +3778,7 @@ static NSString *const kVKSTUnifiedLastSegmentKey = @"vkst_unified_music_last_se
 @property (nonatomic, assign) NSInteger activeSegment;
 @property (nonatomic, assign) NSInteger defaultMode;
 @property (nonatomic, strong) UIView *headerView;
+@property (nonatomic, strong) UIButton *headerBackButton;
 @property (nonatomic, strong) UISegmentedControl *modeControl;
 @property (nonatomic, strong) UIButton *downloadsButton;
 @property (nonatomic, strong) UIView *contentContainerView;
@@ -3817,15 +3818,31 @@ static NSString *const kVKSTUnifiedLastSegmentKey = @"vkst_unified_music_last_se
     self.headerView.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:self.headerView];
 
-    UIView *controlsRow = [[UIView alloc] init];
+    UIStackView *controlsRow = [[UIStackView alloc] init];
+    controlsRow.axis = UILayoutConstraintAxisHorizontal;
+    controlsRow.alignment = UIStackViewAlignmentCenter;
+    controlsRow.spacing = 10;
     controlsRow.translatesAutoresizingMaskIntoConstraints = NO;
     [self.headerView addSubview:controlsRow];
+
+    self.headerBackButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    UIImageSymbolConfiguration *backCfg = [UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightSemibold];
+    [self.headerBackButton setImage:[UIImage systemImageNamed:@"chevron.left" withConfiguration:backCfg] forState:UIControlStateNormal];
+    self.headerBackButton.tintColor = [UIColor labelColor];
+    self.headerBackButton.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    self.headerBackButton.layer.cornerRadius = 16;
+    self.headerBackButton.accessibilityLabel = @"Назад";
+    self.headerBackButton.hidden = YES;
+    self.headerBackButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.headerBackButton addTarget:self action:@selector(headerBackTapped) forControlEvents:UIControlEventTouchUpInside];
+    [controlsRow addArrangedSubview:self.headerBackButton];
 
     self.modeControl = [[UISegmentedControl alloc] initWithItems:@[@"VK Музыка", @"Загрузчик"]];
     self.modeControl.selectedSegmentIndex = self.activeSegment;
     self.modeControl.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.modeControl setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
     [self.modeControl addTarget:self action:@selector(modeSegmentChanged:) forControlEvents:UIControlEventValueChanged];
-    [controlsRow addSubview:self.modeControl];
+    [controlsRow addArrangedSubview:self.modeControl];
 
     self.downloadsButton = [UIButton buttonWithType:UIButtonTypeSystem];
     UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold];
@@ -3835,7 +3852,7 @@ static NSString *const kVKSTUnifiedLastSegmentKey = @"vkst_unified_music_last_se
     self.downloadsButton.accessibilityLabel = @"Загрузки";
     self.downloadsButton.translatesAutoresizingMaskIntoConstraints = NO;
     [self.downloadsButton addTarget:self action:@selector(openDownloadsTapped) forControlEvents:UIControlEventTouchUpInside];
-    [controlsRow addSubview:self.downloadsButton];
+    [controlsRow addArrangedSubview:self.downloadsButton];
 
     UIView *sep = [[UIView alloc] init];
     sep.backgroundColor = [UIColor separatorColor];
@@ -3857,13 +3874,9 @@ static NSString *const kVKSTUnifiedLastSegmentKey = @"vkst_unified_music_last_se
         [controlsRow.heightAnchor constraintEqualToConstant:38],
         [controlsRow.bottomAnchor constraintEqualToAnchor:sep.topAnchor constant:-5],
 
-        [self.modeControl.leadingAnchor constraintEqualToAnchor:controlsRow.leadingAnchor],
-        [self.modeControl.centerYAnchor constraintEqualToAnchor:controlsRow.centerYAnchor],
-        [self.modeControl.trailingAnchor constraintEqualToAnchor:self.downloadsButton.leadingAnchor constant:-10],
+        [self.headerBackButton.widthAnchor constraintEqualToConstant:32],
+        [self.headerBackButton.heightAnchor constraintEqualToConstant:32],
         [self.modeControl.heightAnchor constraintEqualToConstant:32],
-
-        [self.downloadsButton.trailingAnchor constraintEqualToAnchor:controlsRow.trailingAnchor],
-        [self.downloadsButton.centerYAnchor constraintEqualToAnchor:controlsRow.centerYAnchor],
         [self.downloadsButton.widthAnchor constraintEqualToConstant:32],
         [self.downloadsButton.heightAnchor constraintEqualToConstant:32],
 
@@ -4056,6 +4069,105 @@ static NSString *const kVKSTUnifiedLastSegmentKey = @"vkst_unified_music_last_se
         }
     }
     [self setNeedsStatusBarAppearanceUpdate];
+    [self updateHeaderBackButton];
+}
+
+- (NSUInteger)stackCountForNavController:(UIViewController *)vc {
+    if (!vc) return 0;
+    if ([vc isKindOfClass:[UINavigationController class]]) {
+        return ((UINavigationController *)vc).viewControllers.count;
+    }
+    SEL selVCs = @selector(viewControllers);
+    if ([vc respondsToSelector:selVCs]) {
+        id vcs = ((id (*)(id, SEL))objc_msgSend)(vc, selVCs);
+        if ([vcs isKindOfClass:[NSArray class]]) {
+            return [(NSArray *)vcs count];
+        }
+    }
+    if ([vc respondsToSelector:@selector(popViewControllerAnimated:)]) {
+        return vc.childViewControllers.count;
+    }
+    return 0;
+}
+
+- (nullable UIViewController *)findActiveNavInController:(UIViewController *)vc {
+    if (!vc) return nil;
+    if (([vc isKindOfClass:[UINavigationController class]] ||
+         [vc respondsToSelector:@selector(popViewControllerAnimated:)]) &&
+        [self stackCountForNavController:vc] > 1) {
+        return vc;
+    }
+    for (UIViewController *child in vc.childViewControllers) {
+        UIViewController *found = [self findActiveNavInController:child];
+        if (found) return found;
+    }
+    return nil;
+}
+
+- (nullable UIViewController *)activeMusicNavigationController {
+    UIViewController *found = [self findActiveNavInController:self.originalMusicController];
+    if (found) return found;
+    if (self.navigationController && [self stackCountForNavController:self.navigationController] > 1) {
+        return self.navigationController;
+    }
+    return nil;
+}
+
+- (void)updateHeaderBackButton {
+    if (!self.headerBackButton) return;
+    UIViewController *activeNav = (self.activeSegment == 0) ? [self activeMusicNavigationController] : nil;
+    BOOL hasPresented = (self.activeSegment == 0) && (self.originalMusicController.presentedViewController != nil);
+    BOOL canGoBack = (activeNav != nil) || hasPresented;
+    self.headerBackButton.hidden = !canGoBack;
+    if (activeNav && [activeNav respondsToSelector:@selector(interactivePopGestureRecognizer)]) {
+        UIGestureRecognizer *gr = ((id (*)(id, SEL))objc_msgSend)(activeNav, @selector(interactivePopGestureRecognizer));
+        if ([gr isKindOfClass:[UIGestureRecognizer class]]) {
+            gr.enabled = YES;
+        }
+    }
+}
+
+- (void)headerBackTapped {
+    if (self.originalMusicController.presentedViewController != nil) {
+        __weak typeof(self) weakSelf = self;
+        [self.originalMusicController dismissViewControllerAnimated:YES completion:^{
+            [weakSelf updateHeaderBackButton];
+        }];
+        return;
+    }
+    UIViewController *nav = [self activeMusicNavigationController];
+    if (!nav) return;
+    NSUInteger beforeCount = [self stackCountForNavController:nav];
+    if ([nav respondsToSelector:@selector(popViewControllerAnimated:)]) {
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(nav, @selector(popViewControllerAnimated:), YES);
+    }
+    if ([self stackCountForNavController:nav] >= beforeCount) {
+        NSArray *vcs = nil;
+        if ([nav isKindOfClass:[UINavigationController class]]) {
+            vcs = ((UINavigationController *)nav).viewControllers;
+        } else if ([nav respondsToSelector:@selector(viewControllers)]) {
+            id raw = ((id (*)(id, SEL))objc_msgSend)(nav, @selector(viewControllers));
+            if ([raw isKindOfClass:[NSArray class]]) vcs = (NSArray *)raw;
+        }
+        if (vcs.count >= 2 && [nav respondsToSelector:@selector(popToViewController:animated:)]) {
+            UIViewController *prevVC = vcs[vcs.count - 2];
+            ((void (*)(id, SEL, id, BOOL))objc_msgSend)(nav, @selector(popToViewController:animated:), prevVC, YES);
+        }
+        if ([self stackCountForNavController:nav] >= beforeCount && [nav respondsToSelector:NSSelectorFromString(@"popToPreviousController")]) {
+            ((void (*)(id, SEL))objc_msgSend)(nav, NSSelectorFromString(@"popToPreviousController"));
+        }
+        if ([self stackCountForNavController:nav] >= beforeCount && [nav respondsToSelector:@selector(popToRootViewControllerAnimated:)]) {
+            ((void (*)(id, SEL, BOOL))objc_msgSend)(nav, @selector(popToRootViewControllerAnimated:), YES);
+        }
+    }
+    [self updateHeaderBackButton];
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [weakSelf updateHeaderBackButton];
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.38 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [weakSelf updateHeaderBackButton];
+    });
 }
 
 - (void)modeSegmentChanged:(UISegmentedControl *)sender {
@@ -4118,7 +4230,17 @@ static NSString *const kVKSTUnifiedLastSegmentKey = @"vkst_unified_music_last_se
          [selName hasPrefix:@"dsui_"] ||
          [selName hasPrefix:@"setDsui_"] ||
          [selName hasPrefix:@"orwell"] ||
-         [selName hasPrefix:@"setOrwell"])) {
+         [selName hasPrefix:@"setOrwell"] ||
+         [selName isEqualToString:@"pushViewController:animated:"] ||
+         [selName isEqualToString:@"popViewControllerAnimated:"] ||
+         [selName isEqualToString:@"popToRootViewControllerAnimated:"] ||
+         [selName isEqualToString:@"popToViewController:animated:"] ||
+         [selName isEqualToString:@"setViewControllers:animated:"] ||
+         [selName isEqualToString:@"viewControllers"] ||
+         [selName isEqualToString:@"topViewController"] ||
+         [selName isEqualToString:@"visibleViewController"] ||
+         [selName isEqualToString:@"navigationBar"] ||
+         [selName isEqualToString:@"interactivePopGestureRecognizer"])) {
         return self.originalMusicController && [self.originalMusicController respondsToSelector:aSelector];
     }
     return NO;
