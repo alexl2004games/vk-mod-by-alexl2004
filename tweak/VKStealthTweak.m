@@ -1103,6 +1103,29 @@ static BOOL VKSTIsAdDict(NSDictionary *d) {
     return NO;
 }
 
+static BOOL VKSTIsRegularVideoDict(NSDictionary *d) {
+    if (![d isKindOfClass:[NSDictionary class]]) return NO;
+    if (VKSTIsTruthy(d[@"marked_as_ads"]) || VKSTIsTruthy(d[@"marked_as_ad"]) ||
+        VKSTIsTruthy(d[@"is_ad"]) || VKSTIsTruthy(d[@"is_ads"]) ||
+        VKSTIsTruthy(d[@"is_advertisement"]) || VKSTIsTruthy(d[@"is_advertising"]) ||
+        VKSTIsTruthy(d[@"is_promo"]) || VKSTIsTruthy(d[@"is_clip_ad"]) ||
+        VKSTIsTruthy(d[@"is_ads_clip"]) || VKSTIsTruthy(d[@"is_ad_clip"]) ||
+        VKSTIsTruthy(d[@"is_promo_clip"]) || VKSTIsTruthy(d[@"try_yandex"]) ||
+        VKSTIsTruthy(d[@"try_applovin"])) {
+        return NO;
+    }
+    if (d[@"ads_id1"] != nil || d[@"ads_id2"] != nil) return NO;
+    id tObj = d[@"type"];
+    NSString *t = [tObj isKindOfClass:[NSString class]] ? [(NSString *)tObj lowercaseString] : @"";
+    if (t.length > 0 && ([t containsString:@"ad"] || [t containsString:@"promo"])) return NO;
+    if (d[@"player"] != nil || d[@"files"] != nil || d[@"first_frame"] != nil) return YES;
+    if (d[@"id"] != nil && d[@"owner_id"] != nil && d[@"title"] != nil &&
+        (d[@"duration"] != nil || d[@"views"] != nil || d[@"count"] != nil)) {
+        return YES;
+    }
+    return NO;
+}
+
 static BOOL VKSTIsAudioOrPlaylistDict(NSDictionary *d) {
     if (![d isKindOfClass:[NSDictionary class]]) return NO;
     if (d[@"artist"] != nil || d[@"audio_id"] != nil || d[@"track_code"] != nil ||
@@ -1431,9 +1454,9 @@ static void VKSTSanitizeJSON(id obj, BOOL ads, BOOL tel, BOOL menu, BOOL recs, B
         for (NSUInteger i = 0; i < arr.count; i++) {
             id it = arr[i];
             BOOL isDict = [it isKindOfClass:[NSMutableDictionary class]];
-            BOOL keepAudio = isDict && isMusic && VKSTIsAudioOrPlaylistDict(it);
-            BOOL itemIsAd = isDict && !keepAudio && ads && (isMusic ? VKSTIsMusicStrictAdDict(it) : VKSTIsAdDict(it));
-            if (isDict && !keepAudio && (itemIsAd || (recs && VKSTIsRecDict(it)) || (menu && VKSTIsMenuJunkDict(it)))) {
+            BOOL keepMedia = isDict && ((isMusic && VKSTIsAudioOrPlaylistDict(it)) || VKSTIsRegularVideoDict(it));
+            BOOL itemIsAd = isDict && !keepMedia && ads && (isMusic ? VKSTIsMusicStrictAdDict(it) : VKSTIsAdDict(it));
+            if (isDict && !keepMedia && (itemIsAd || (recs && VKSTIsRecDict(it)) || (menu && VKSTIsMenuJunkDict(it)))) {
                 [rm addIndex:i];
             } else if ([it isKindOfClass:[NSMutableDictionary class]] || [it isKindOfClass:[NSMutableArray class]]) {
                 VKSTSanitizeJSON(it, ads, tel, menu, recs, isMusic, mod, depth + 1);
@@ -1701,9 +1724,9 @@ static id VKSTSanitizeAnyObject(id obj, BOOL ads, BOOL tel, BOOL menu, BOOL recs
         for (NSUInteger i = 0; i < count; i++) {
             id it = arr[i];
             BOOL isDict = [it isKindOfClass:[NSDictionary class]];
-            BOOL keepAudio = isDict && isMusic && VKSTIsAudioOrPlaylistDict((NSDictionary *)it);
-            BOOL itemIsAd = isDict && !keepAudio && ads && (isMusic ? VKSTIsMusicStrictAdDict((NSDictionary *)it) : VKSTIsAdDict((NSDictionary *)it));
-            if (isDict && !keepAudio && (itemIsAd || (recs && VKSTIsRecDict((NSDictionary *)it)) || (menu && VKSTIsMenuJunkDict((NSDictionary *)it)))) {
+            BOOL keepMedia = isDict && ((isMusic && VKSTIsAudioOrPlaylistDict((NSDictionary *)it)) || VKSTIsRegularVideoDict((NSDictionary *)it));
+            BOOL itemIsAd = isDict && !keepMedia && ads && (isMusic ? VKSTIsMusicStrictAdDict((NSDictionary *)it) : VKSTIsAdDict((NSDictionary *)it));
+            if (isDict && !keepMedia && (itemIsAd || (recs && VKSTIsRecDict((NSDictionary *)it)) || (menu && VKSTIsMenuJunkDict((NSDictionary *)it)))) {
                 if (!mut) {
                     mut = [NSMutableArray arrayWithCapacity:count];
                     for (NSUInteger j = 0; j < i; j++) [mut addObject:arr[j]];
@@ -4579,7 +4602,7 @@ typedef NS_ENUM(NSInteger, VKSTSettingsSection) {
 
     UIView *footer = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 96)];
     UILabel *verLbl = [[UILabel alloc] init];
-    verLbl.text = [NSString stringWithFormat:@"ВКонтакте %@ (%@)\nMod by alexl2004 v1.3.3", shortVer, buildVer];
+    verLbl.text = [NSString stringWithFormat:@"ВКонтакте %@ (%@)\nMod by alexl2004 v1.3.4", shortVer, buildVer];
     verLbl.font = [UIFont systemFontOfSize:13];
     verLbl.textColor = [UIColor secondaryLabelColor];
     verLbl.textAlignment = NSTextAlignmentCenter;
@@ -6350,7 +6373,7 @@ static void VKSTShowWelcomeOrPostLoginIfNeeded(UIViewController *host) {
 
     if (!welcomeDone) {
         showing = YES;
-        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"VK Mod v1.3.3"
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"VK Mod v1.3.4"
                                                                     message:@"Мод для ВКонтакте: невидимка (нечиталка и неписалка), музыка со скачиванием и загрузкой в Яндекс Музыку, настройка вкладок, без рекламы и телеметрии.\n\nАвтор: alexl2004 (github.com/alexl2004games)"
                                                              preferredStyle:UIAlertControllerStyleAlert];
         [ac addAction:[UIAlertAction actionWithTitle:@"Продолжить" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {

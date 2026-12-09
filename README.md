@@ -2,7 +2,7 @@
 
 <br clear="left"/>
 
-# VK Mod by alexl2004 (v1.3.3)
+# VK Mod by alexl2004 (v1.3.4)
 
 Мод для VK (база Hvosty 1.0.4) на iOS 17.6+. Сам твик совместим с iOS 15.0+ при сборке на более раннем `.ipa`.
 
