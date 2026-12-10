@@ -383,7 +383,7 @@ public final class VKSTLogger: NSObject {
         let flags = "antiRead=\(prefBool("vkst_anti_read_enabled") ? 1 : 0) antiTyping=\(prefBool("vkst_anti_typing_enabled") ? 1 : 0) adBlock=\(prefBool("vkst_ad_block_enabled") ? 1 : 0) hideRecs=\(prefBool("vkst_hide_recs_enabled") ? 1 : 0) cleanMenu=\(prefBool("vkst_clean_menu_enabled") ? 1 : 0) telBlock=\(prefBool("vkst_telemetry_block_enabled") ? 1 : 0) stripMeta=\(prefBool("vkst_strip_metadata_enabled") ? 1 : 0) bgPlay=\(prefBool("vkst_bg_playback_enabled") ? 1 : 0)"
 
         var header = """
-        VK Mod by alexl2004 v1.3.4 — Diagnostic Log
+        VK Mod by alexl2004 v1.3.5 — Diagnostic Log
         Time: \(nowStr)
         iOS: \(iosVer) | AvailMem: \(availMB)MB | SysUptime: \(uptimeSec)s
         VK: \(shortVer) (\(buildVer)) | Bundle: \(bundleId)

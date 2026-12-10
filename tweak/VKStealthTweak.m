@@ -228,7 +228,9 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *VKSTStaticCatalogSpecs(v
             @{@"key": @"video",    @"sel": @"video",    @"title": @"Видео"},
             @{@"key": @"clips",    @"sel": @"clips",    @"title": @"Клипы"},
             @{@"key": @"profile",  @"sel": @"profile",  @"title": @"Профиль"},
-            @{@"key": @"overview", @"sel": @"overview", @"title": @"Обзор"}
+            @{@"key": @"overview", @"sel": @"overview", @"title": @"Обзор"},
+            @{@"key": @"games",    @"sel": @"games",    @"title": @"Игры"},
+            @{@"key": @"search",   @"sel": @"search",   @"title": @"Поиск"}
         ];
     });
     return specs;
@@ -247,6 +249,8 @@ static NSString *VKSTNormalizeTabKey(NSString *raw) {
     if ([s isEqualToString:@"video"] || [s isEqualToString:@"видео"]) return @"video";
     if ([s isEqualToString:@"clips"] || [s containsString:@"clip"] || [s isEqualToString:@"клипы"]) return @"clips";
     if ([s isEqualToString:@"profile"] || [s isEqualToString:@"профиль"]) return @"profile";
+    if ([s isEqualToString:@"games"] || [s containsString:@"game"] || [s isEqualToString:@"игры"]) return @"games";
+    if ([s isEqualToString:@"search"] || [s containsString:@"search"] || [s isEqualToString:@"поиск"]) return @"search";
     if ([s isEqualToString:@"overview"] || [s containsString:@"feedback"] || [s containsString:@"discover"] || [s isEqualToString:@"обзор"] || [s isEqualToString:@"уведомления"]) return @"overview";
     return raw;
 }
@@ -493,7 +497,8 @@ static NSString *VKSTFriendlyNameForStatName(NSString *stat) {
     if ([s containsString:@"friend"]) return @"Друзья";
     if ([s containsString:@"group"] || [s containsString:@"communit"]) return @"Сообщества";
     if ([s containsString:@"menu"] || [s containsString:@"more"]) return @"Меню";
-    if ([s containsString:@"overview"] || [s containsString:@"feedback"] || [s containsString:@"discover"] || [s containsString:@"search"]) return @"Обзор";
+    if ([s containsString:@"search"] || [s isEqualToString:@"поиск"]) return @"Поиск";
+    if ([s containsString:@"overview"] || [s containsString:@"feedback"] || [s containsString:@"discover"]) return @"Обзор";
     if ([s containsString:@"call"]) return @"Звонки";
     if ([s containsString:@"market"] || [s containsString:@"shop"]) return @"Маркет";
     if ([s containsString:@"game"]) return @"Игры";
@@ -3608,7 +3613,7 @@ static id VKSTTryBuildMainTabItem(id host, SEL mapSel, id rawItem, SEL selCtrl, 
         }
         if ([built respondsToSelector:selCtrl]) {
             id vc = ((id (*)(id, SEL))objc_msgSend)(built, selCtrl);
-            if ([vc isKindOfClass:[UIViewController class]]) {
+            if ([vc isKindOfClass:[UIViewController class]] || [vc respondsToSelector:@selector(root)]) {
                 if (outStage) *outStage = 0;
                 return built;
             }
@@ -3670,40 +3675,110 @@ static id VKSTCreateBuiltTabItemForKey(id host, NSString *key) {
         Class mainItemCls = gStockTabItemClass ?: NSClassFromString(@"MainTabBarItem");
         SEL selWith = NSSelectorFromString(@"withItem:controller:");
         if (mainItemCls && innerObj && [mainItemCls respondsToSelector:selWith]) {
-            NSDictionary<NSString *, NSString *> *propMap = @{
-                @"messages": @"dialogsController",
-                @"clips":    @"clipsController",
-                @"profile":  @"profileController",
-                @"overview": @"feedbackController",
-                @"friends":  @"friendsController"
+            NSDictionary<NSString *, NSArray<NSString *> *> *propMap = @{
+                @"home":     @[@"feed", @"feedController", @"newsController"],
+                @"messages": @[@"dialogsController", @"messagesController"],
+                @"hub":      @[@"menuViewController", @"hubController"],
+                @"friends":  @[@"friends", @"friendsController"],
+                @"groups":   @[@"groups", @"groupsController", @"communitiesController"],
+                @"music":    @[@"music", @"audioController", @"musicController"],
+                @"video":    @[@"video", @"videoController"],
+                @"clips":    @[@"clips", @"clipsController"],
+                @"profile":  @[@"profile", @"profileController"],
+                @"overview": @[@"feedback", @"feedbackController", @"overviewController"],
+                @"games":    @[@"games", @"gamesController"],
+                @"search":   @[@"searchController", @"SearchController"]
             };
-            NSString *propName = propMap[key];
-            if (propName.length > 0) {
+            UIViewController *resolvedVC = nil;
+            NSString *propDiag = @"-";
+            for (NSString *propName in propMap[key]) {
                 SEL selProp = NSSelectorFromString(propName);
                 if ([host respondsToSelector:selProp]) {
                     @try {
                         id vcObj = ((id (*)(id, SEL))objc_msgSend)(host, selProp);
+                        if (!vcObj) {
+                            propDiag = [NSString stringWithFormat:@"%@:nil", propName];
+                            continue;
+                        }
+                        propDiag = [NSString stringWithFormat:@"%@:%@", propName, NSStringFromClass([vcObj class])];
                         if ([vcObj isKindOfClass:[UIViewController class]]) {
-                            UIViewController *rootVC = (UIViewController *)vcObj;
-                            UIViewController *tabVC = [rootVC isKindOfClass:[UINavigationController class]]
-                                ? rootVC
-                                : [[UINavigationController alloc] initWithRootViewController:rootVC];
-                            id built = ((id (*)(id, SEL, id, id))objc_msgSend)(mainItemCls, selWith, innerObj, tabVC);
-                            if (built && [built respondsToSelector:selCtrl]) {
-                                id vc = ((id (*)(id, SEL))objc_msgSend)(built, selCtrl);
-                                if ([vc isKindOfClass:[UIViewController class]]) return built;
+                            resolvedVC = (UIViewController *)vcObj;
+                            break;
+                        }
+                        if ([vcObj respondsToSelector:@selector(root)]) {
+                            id rootObj = ((id (*)(id, SEL))objc_msgSend)(vcObj, @selector(root));
+                            if ([rootObj isKindOfClass:[UIViewController class]]) {
+                                resolvedVC = (UIViewController *)rootObj;
+                                break;
                             }
+                            propDiag = [NSString stringWithFormat:@"%@:%@(root:%@)",
+                                        propName,
+                                        NSStringFromClass([vcObj class]),
+                                        rootObj ? NSStringFromClass([rootObj class]) : @"nil"];
+                        }
+                        if ([vcObj respondsToSelector:selCtrl]) {
+                            id innerCtrl = ((id (*)(id, SEL))objc_msgSend)(vcObj, selCtrl);
+                            if ([innerCtrl isKindOfClass:[UIViewController class]]) {
+                                if (!gStockTabItemClass || [vcObj isKindOfClass:gStockTabItemClass]) {
+                                    return vcObj;
+                                }
+                                resolvedVC = (UIViewController *)innerCtrl;
+                                break;
+                            }
+                        }
+                        if ([vcObj isKindOfClass:NSClassFromString(@"NewTabBarItem")]) {
+                            SEL selNewMap = NSSelectorFromString(@"bbMqO5la3m1obXBMWpUpziD9pkBRli7g:");
+                            id builtFromProp = VKSTTryBuildMainTabItem(host, selNewMap, vcObj, selCtrl, &stage, &isStub);
+                            if (builtFromProp) return builtFromProp;
+                        } else if ([vcObj isKindOfClass:NSClassFromString(@"TabBarItem")]) {
+                            SEL selClassicMap = NSSelectorFromString(@"item:");
+                            id builtFromProp = VKSTTryBuildMainTabItem(host, selClassicMap, vcObj, selCtrl, &stage, &isStub);
+                            if (builtFromProp) return builtFromProp;
                         }
                     } @catch (NSException *e) {
                         VKSTLog(@"TABS", @"prop build exception=%@", e.reason ?: @"-");
                     }
                 }
             }
+            if (!resolvedVC && gOriginalTabKeys.count == gOriginalTabControllers.count) {
+                NSUInteger origIdx = [gOriginalTabKeys indexOfObject:key];
+                if (origIdx != NSNotFound && origIdx < gOriginalTabControllers.count) {
+                    UIViewController *origVC = gOriginalTabControllers[origIdx];
+                    if ([origVC isKindOfClass:[UIViewController class]]) {
+                        resolvedVC = origVC;
+                    }
+                }
+            }
+            if (resolvedVC) {
+                @try {
+                    UIViewController *tabVC = [resolvedVC isKindOfClass:[UINavigationController class]]
+                        ? resolvedVC
+                        : [[UINavigationController alloc] initWithRootViewController:resolvedVC];
+                    id built = ((id (*)(id, SEL, id, id))objc_msgSend)(mainItemCls, selWith, innerObj, tabVC);
+                    if (built && [built respondsToSelector:selCtrl]) {
+                        id vc = ((id (*)(id, SEL))objc_msgSend)(built, selCtrl);
+                        if ([vc isKindOfClass:[UIViewController class]]) return built;
+                    }
+                } @catch (NSException *e) {
+                    VKSTLog(@"TABS", @"prop build exception=%@", e.reason ?: @"-");
+                }
+            }
+            id cfg = [host respondsToSelector:NSSelectorFromString(@"tabBarConfig")]
+                ? ((id (*)(id, SEL))objc_msgSend)(host, NSSelectorFromString(@"tabBarConfig"))
+                : nil;
+            VKSTLog(@"TABS", @"build-fail tab=%@ inner=%@ stage=%ld stub=%d prop=%@ cfg=%@",
+                    key,
+                    gStockInnerItemClass ? NSStringFromClass(gStockInnerItemClass) : @"nil",
+                    (long)stage,
+                    isStub ? 1 : 0,
+                    propDiag,
+                    cfg ? NSStringFromClass([cfg class]) : @"nil");
+            return nil;
         }
         id cfg = [host respondsToSelector:NSSelectorFromString(@"tabBarConfig")]
             ? ((id (*)(id, SEL))objc_msgSend)(host, NSSelectorFromString(@"tabBarConfig"))
             : nil;
-        VKSTLog(@"TABS", @"build-fail key=%@ inner=%@ stage=%ld stub=%d cfg=%@",
+        VKSTLog(@"TABS", @"build-fail tab=%@ inner=%@ stage=%ld stub=%d cfg=%@",
                 key,
                 gStockInnerItemClass ? NSStringFromClass(gStockInnerItemClass) : @"nil",
                 (long)stage,
@@ -3932,6 +4007,11 @@ static void VKSTApplyTabBarPreferences(BOOL selectDefaultIfNeeded) {
         NSArray<NSString *> *prevKeys = gCurrentActiveTabKeys;
         NSArray<NSString *> *builtKeys = nil;
         NSArray *items = VKSTBuildSelectedNewTabBarItems(gMainTabController, &builtKeys);
+        VKSTLog(@"TABS", @"applyPrefs built=[%@] count=%lu host=%@ kind=%ld",
+                [builtKeys componentsJoinedByString:@","],
+                (unsigned long)items.count,
+                gTabHostObject ? NSStringFromClass([gTabHostObject class]) : @"nil",
+                (long)gTabHostKind);
         if (items.count >= 2) {
             gCurrentActiveTabKeys = builtKeys;
             BOOL prevApplying = gApplyingMainItems;
@@ -4031,32 +4111,33 @@ static BOOL VKSTConsumeTabsCrashGuardIfNeeded(void) {
             [ud removeObjectForKey:kPrefSelectedTabs];
             [ud setBool:NO forKey:@"vkst_tabs_applying_guard"];
             [ud synchronize];
+            VKSTLog(@"TABS", @"crash-guard tripped: reset selected tabs");
         }
     }
     return tripped;
 }
 
-static void VKSTBeginTabsGuard(void) {
-    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    [ud setBool:YES forKey:@"vkst_tabs_applying_guard"];
-    [ud synchronize];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [[NSUserDefaults standardUserDefaults] setBool:NO forKey:@"vkst_tabs_applying_guard"];
-    });
-}
-
 static void VKST_MainSetItemsAnimated(id self, SEL _cmd, NSArray *items, BOOL animated) {
     gMainTabController = self;
     NSArray *toPass = items;
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    BOOL guarded = NO;
     if (!gApplyingMainItems && [items isKindOfClass:[NSArray class]] && items.count >= 2) {
         VKSTRecordStockNewTabItems(items);
         if (!VKSTConsumeTabsCrashGuardIfNeeded()) {
+            NSArray<NSString *> *selKeys = VKSTSelectedTabKeys();
             NSArray<NSString *> *builtKeys = nil;
             NSArray *built = VKSTBuildSelectedNewTabBarItems(self, &builtKeys);
+            VKSTLog(@"TABS", @"setItems:anim sel=[%@] built=[%@] count=%lu",
+                    [selKeys componentsJoinedByString:@","],
+                    [builtKeys componentsJoinedByString:@","],
+                    (unsigned long)built.count);
             if (built.count >= 2) {
                 toPass = built;
                 gCurrentActiveTabKeys = builtKeys;
-                VKSTBeginTabsGuard();
+                [ud setBool:YES forKey:@"vkst_tabs_applying_guard"];
+                [ud synchronize];
+                guarded = YES;
             }
         }
     }
@@ -4066,6 +4147,9 @@ static void VKST_MainSetItemsAnimated(id self, SEL _cmd, NSArray *items, BOOL an
         gOrigMainSetItemsAnimated(self, _cmd, toPass, animated);
     }
     gApplyingMainItems = prevApplying;
+    if (guarded) {
+        [ud setBool:NO forKey:@"vkst_tabs_applying_guard"];
+    }
     gDidAttachDockRecognizer = NO;
     dispatch_async(dispatch_get_main_queue(), ^{
         VKSTAttachDockTapIfNeeded();
@@ -4075,15 +4159,24 @@ static void VKST_MainSetItemsAnimated(id self, SEL _cmd, NSArray *items, BOOL an
 static void VKST_MainSetItems(id self, SEL _cmd, NSArray *items) {
     gMainTabController = self;
     NSArray *toPass = items;
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    BOOL guarded = NO;
     if (!gApplyingMainItems && [items isKindOfClass:[NSArray class]] && items.count >= 2) {
         VKSTRecordStockNewTabItems(items);
         if (!VKSTConsumeTabsCrashGuardIfNeeded()) {
+            NSArray<NSString *> *selKeys = VKSTSelectedTabKeys();
             NSArray<NSString *> *builtKeys = nil;
             NSArray *built = VKSTBuildSelectedNewTabBarItems(self, &builtKeys);
+            VKSTLog(@"TABS", @"setItems sel=[%@] built=[%@] count=%lu",
+                    [selKeys componentsJoinedByString:@","],
+                    [builtKeys componentsJoinedByString:@","],
+                    (unsigned long)built.count);
             if (built.count >= 2) {
                 toPass = built;
                 gCurrentActiveTabKeys = builtKeys;
-                VKSTBeginTabsGuard();
+                [ud setBool:YES forKey:@"vkst_tabs_applying_guard"];
+                [ud synchronize];
+                guarded = YES;
             }
         }
     }
@@ -4093,6 +4186,9 @@ static void VKST_MainSetItems(id self, SEL _cmd, NSArray *items) {
         gOrigMainSetItems(self, _cmd, toPass);
     }
     gApplyingMainItems = prevApplying;
+    if (guarded) {
+        [ud setBool:NO forKey:@"vkst_tabs_applying_guard"];
+    }
     gDidAttachDockRecognizer = NO;
     dispatch_async(dispatch_get_main_queue(), ^{
         VKSTAttachDockTapIfNeeded();
@@ -4602,7 +4698,7 @@ typedef NS_ENUM(NSInteger, VKSTSettingsSection) {
 
     UIView *footer = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 96)];
     UILabel *verLbl = [[UILabel alloc] init];
-    verLbl.text = [NSString stringWithFormat:@"ВКонтакте %@ (%@)\nMod by alexl2004 v1.3.4", shortVer, buildVer];
+    verLbl.text = [NSString stringWithFormat:@"ВКонтакте %@ (%@)\nMod by alexl2004 v1.3.5", shortVer, buildVer];
     verLbl.font = [UIFont systemFontOfSize:13];
     verLbl.textColor = [UIColor secondaryLabelColor];
     verLbl.textAlignment = NSTextAlignmentCenter;
@@ -6373,7 +6469,7 @@ static void VKSTShowWelcomeOrPostLoginIfNeeded(UIViewController *host) {
 
     if (!welcomeDone) {
         showing = YES;
-        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"VK Mod v1.3.4"
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"VK Mod v1.3.5"
                                                                     message:@"Мод для ВКонтакте: невидимка (нечиталка и неписалка), музыка со скачиванием и загрузкой в Яндекс Музыку, настройка вкладок, без рекламы и телеметрии.\n\nАвтор: alexl2004 (github.com/alexl2004games)"
                                                              preferredStyle:UIAlertControllerStyleAlert];
         [ac addAction:[UIAlertAction actionWithTitle:@"Продолжить" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
